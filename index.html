@@ -2292,8 +2292,7 @@ service cloud.firestore {
                 `• سعر الجهاز: ${fmtMoney(unitSell)}`,
                 install > 0 ? `• شامل التوريد والتركيب والحامل: ${fmtMoney(grandTotal)}` : '',
                 `📞 للحجز والاستفسار: ${state.business.phones}`
-            ].filter(Boolean).join('
-');
+            ].filter(Boolean).join('\n');
 
             box.innerHTML = `
                 <div class="text-center pb-1 border-b border-slate-700 font-black text-sky-300">${esc(arabicName)}</div>
@@ -2339,8 +2338,7 @@ service cloud.firestore {
                 }),
                 `────────────────────`,
                 `📞 للتنفيذ أو الاستشارة: ${state.business.phones}`
-            ].join('
-') : '';
+            ].join('\n') : '';
 
             return `
                 <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-4">
