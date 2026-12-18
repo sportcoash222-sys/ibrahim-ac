@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>إبراهيم للتكييف والتبريد | نظام الإدارة المتكامل v1.0</title>
+    <title>إبراهيم للتكييف والتبريد | نظام الإدارة المتكامل v1.1 السحابي</title>
     <!-- Favicon SVG بالشعار الرسمي لإبراهيم للتكييف والتبريد -->
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23161B22'/%3E%3Ccircle cx='42' cy='50' r='26' fill='%230EA5E9'/%3E%3Ccircle cx='42' cy='50' r='17' fill='%23161B22'/%3E%3Cpath d='M42 35c5 4 5 10 0 15-5-5-5-11 0-15zm13 15c-4 5-10 5-15 0 5-5 11-5 15 0zm-13 15c-5-4-5-10 0-15 5 5 5 11 0 15zm-13-15c4-5 10-5 15 0-5 5-11 5-15 0z' fill='%2329B6F6'/%3E%3Cpath d='M52 28l18-8 18 8v22c0 16-10 26-18 30-8-4-18-14-18-30V28z' fill='%23F97316'/%3E%3Cpath d='M62 49l6 6 12-13' fill='none' stroke='%23161B22' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
     <!-- خط Cairo العربي الحديث -->
@@ -66,6 +66,9 @@
                 <label class="text-[10px] text-slate-400 font-bold block mb-1">الفني النشط حالياً</label>
                 <select id="tech-select-d" onchange="setActiveTech(this.value)" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-white"></select>
             </div>
+            <button onclick="onCloudBadgeClick()" id="cloud-badge-d" class="w-full py-2 px-3 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition border border-slate-700 text-slate-300" title="حالة الاتصال بالسحابة والمزامنة">
+                <span>☁️</span><span id="cloud-badge-text-d">جاري الاتصال بالسحابة...</span>
+            </button>
             <button onclick="toggleRoleQuick()" id="role-toggle-btn-d" class="w-full py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-extrabold flex items-center justify-center gap-2 transition border border-slate-700">
                 <span>🔄</span><span id="role-toggle-text-d">معاينة وضع الفني</span>
             </button>
@@ -84,10 +87,18 @@
                     <div id="mobile-role-text" class="text-[10px] text-emerald-300 font-bold">وضع الإدارة</div>
                 </div>
             </div>
-            <button onclick="toggleRoleQuick()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-[10px] font-extrabold whitespace-nowrap">
-                🔄 <span id="role-toggle-text-m">وضع الفني</span>
-            </button>
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button onclick="onCloudBadgeClick()" id="cloud-badge-m" class="px-2 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-[10px] font-extrabold whitespace-nowrap flex items-center gap-1 text-slate-300" title="حالة السحابة">
+                    <span id="cloud-badge-icon-m">☁️</span><span id="cloud-badge-text-m" class="hidden sm:inline">السحابة</span>
+                </button>
+                <button onclick="toggleRoleQuick()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-[10px] font-extrabold whitespace-nowrap">
+                    🔄 <span id="role-toggle-text-m">وضع الفني</span>
+                </button>
+            </div>
         </header>
+
+        <!-- شريط حالة/إجراء السحابة (يظهر فقط عند الحاجة مثل الرفع الأول أو مشكلة صلاحية) -->
+        <div id="cloud-banner" class="no-print hidden px-4 py-2.5 text-xs font-extrabold flex flex-wrap items-center justify-between gap-2 border-b"></div>
 
         <!-- شريط تنبيه وضع الفني (إن كان مفعلاً) -->
         <div id="tech-mode-banner" class="no-print hidden bg-orange-500 text-white px-4 py-2 text-xs font-extrabold flex items-center justify-between gap-2">
@@ -424,6 +435,85 @@
            4. الحالة الابتدائية (State) والتخزين التلقائي أوفلاين
         ===================================================================== */
         const STORAGE_KEY = 'ibrahim_hvac_erp_v1_clean';
+        const LOCAL_SECRETS_KEY = 'ibrahim_hvac_local_secrets';
+        const CLOUD_ENABLED_KEY = 'ibrahim_hvac_cloud_enabled';
+        const CLOUD_PENDING_KEY = 'ibrahim_hvac_pending_sync';
+        const CLOUD_DEVICE_KEY = 'ibrahim_hvac_device_id';
+        const CLOUD_TS_KEY = 'ibrahim_hvac_section_ts';
+        const CLOUD_COLLECTION = 'ibrahim_erp_v1';
+        const SYNC_KEYS = ['business', 'adminPin', 'brands', 'clients', 'appointments', 'techs', 'techLogs', 'inventory', 'invoices', 'expenses', 'customErrorCodes', 'catalogLinks'];
+
+        // إعدادات مشروع Firebase السحابي (ibrahim-ac-cloud)
+        const FIREBASE_CONFIG = {
+            apiKey: "AIzaSyAGgLwseDioJHG01F-rN8RqirqdRzP5y7w",
+            authDomain: "ibrahim-ac-cloud.firebaseapp.com",
+            projectId: "ibrahim-ac-cloud",
+            storageBucket: "ibrahim-ac-cloud.firebasestorage.app",
+            messagingSenderId: "439029012160",
+            appId: "1:439029012160:web:7f68da2b3a9ffa2905ff25"
+        };
+
+        function getOrCreateDeviceId() {
+            try {
+                let id = localStorage.getItem(CLOUD_DEVICE_KEY);
+                if (!id) {
+                    id = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+                    localStorage.setItem(CLOUD_DEVICE_KEY, id);
+                }
+                return id;
+            } catch (e) {
+                return 'dev_tmp_' + Math.random().toString(36).slice(2, 8);
+            }
+        }
+        const DEVICE_ID = getOrCreateDeviceId();
+
+        function loadLocalSecrets() {
+            try {
+                return JSON.parse(localStorage.getItem(LOCAL_SECRETS_KEY) || '{}') || {};
+            } catch (e) { return {}; }
+        }
+        function saveLocalSecrets(obj) {
+            try { localStorage.setItem(LOCAL_SECRETS_KEY, JSON.stringify(obj || {})); } catch (e) {}
+        }
+        function loadCloudEnabled() {
+            try {
+                const v = localStorage.getItem(CLOUD_ENABLED_KEY);
+                return v === null ? true : v === '1';
+            } catch (e) { return true; }
+        }
+        function loadPendingSections() {
+            try {
+                const arr = JSON.parse(localStorage.getItem(CLOUD_PENDING_KEY) || '[]');
+                return new Set(Array.isArray(arr) ? arr.filter(k => SYNC_KEYS.includes(k)) : []);
+            } catch (e) { return new Set(); }
+        }
+        function savePendingSections() {
+            try { localStorage.setItem(CLOUD_PENDING_KEY, JSON.stringify([...pendingSyncKeys])); } catch (e) {}
+            cloudUI.pendingCount = pendingSyncKeys.size;
+        }
+        function loadSectionTs() {
+            try { return JSON.parse(localStorage.getItem(CLOUD_TS_KEY) || '{}') || {}; } catch (e) { return {}; }
+        }
+        function saveSectionTs() {
+            try { localStorage.setItem(CLOUD_TS_KEY, JSON.stringify(localSectionTs)); } catch (e) {}
+        }
+
+        let pendingSyncKeys = loadPendingSections();
+        let localSectionTs = loadSectionTs();
+        let lastSectionHashes = {};
+        let cloudSyncTimer = null;
+        let cloudUI = {
+            status: navigator.onLine ? 'connecting' : 'offline', // connecting | connected | syncing | empty | auth_needed | offline | paused | error
+            enabled: loadCloudEnabled(),
+            hasCloudData: null, // null | true | false
+            lastSyncAt: null,
+            lastError: '',
+            lastErrorCode: '',
+            userEmail: '',
+            userUid: '',
+            pendingCount: pendingSyncKeys.size,
+            deferredRemoteUpdate: false
+        };
 
         function createDefaultState() {
             const today = todayISO();
@@ -504,31 +594,81 @@
         }
 
         function loadState() {
+            const secrets = loadLocalSecrets();
             try {
                 const raw = localStorage.getItem(STORAGE_KEY);
-                if (!raw) return createDefaultState();
+                if (!raw) {
+                    const fresh = createDefaultState();
+                    fresh.geminiApiKey = secrets.geminiApiKey || '';
+                    return fresh;
+                }
                 const parsed = JSON.parse(raw);
                 const def = createDefaultState();
+                // ترحيل مفتاح Gemini API تلقائياً للتخزين المحلي المنفصل لحمايته من الرفع للسحابة
+                const migratedKey = secrets.geminiApiKey || parsed.geminiApiKey || '';
+                if (parsed.geminiApiKey && !secrets.geminiApiKey) {
+                    saveLocalSecrets(Object.assign({}, secrets, { geminiApiKey: parsed.geminiApiKey }));
+                }
                 return Object.assign({}, def, parsed, {
+                    geminiApiKey: migratedKey,
                     business: Object.assign({}, def.business, parsed.business || {}),
                     brands: Array.isArray(parsed.brands) && parsed.brands.length ? parsed.brands : getDefaultBrands(),
                     catalogLinks: Array.isArray(parsed.catalogLinks) ? parsed.catalogLinks : getDefaultCatalogLinks(),
                     customErrorCodes: Array.isArray(parsed.customErrorCodes) ? parsed.customErrorCodes : []
                 });
             } catch (err) {
-                return createDefaultState();
+                const fresh = createDefaultState();
+                fresh.geminiApiKey = secrets.geminiApiKey || '';
+                return fresh;
             }
         }
 
-        function saveState() {
+        function snapshotSectionHashes() {
+            const h = {};
+            SYNC_KEYS.forEach(k => {
+                try { h[k] = JSON.stringify(state[k]); } catch (e) { h[k] = ''; }
+            });
+            return h;
+        }
+
+        function saveStateLocalOnly() {
             try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                // نحفظ مفتاح Gemini محلياً فقط ولا نرفعه للسحابة
+                const localObj = Object.assign({}, state, { geminiApiKey: '' });
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(localObj));
+                saveLocalSecrets(Object.assign({}, loadLocalSecrets(), { geminiApiKey: state.geminiApiKey || '' }));
             } catch (err) {
                 showToast('تنبيه: تعذر الحفظ التلقائي في ذاكرة المتصفح', 'error');
             }
         }
 
+        function saveState(skipCloud = false) {
+            saveStateLocalOnly();
+            if (skipCloud) {
+                lastSectionHashes = snapshotSectionHashes();
+                return;
+            }
+            const nowTs = Date.now();
+            let changed = false;
+            SYNC_KEYS.forEach(k => {
+                let serialized = '';
+                try { serialized = JSON.stringify(state[k]); } catch (e) { return; }
+                if (lastSectionHashes[k] !== serialized) {
+                    lastSectionHashes[k] = serialized;
+                    localSectionTs[k] = nowTs;
+                    pendingSyncKeys.add(k);
+                    changed = true;
+                }
+            });
+            if (changed) {
+                saveSectionTs();
+                savePendingSections();
+                scheduleCloudPush();
+            }
+        }
+
         let state = loadState();
+        lastSectionHashes = snapshotSectionHashes();
 
         // متغيرات حالة الواجهة
         let activeTab = 'dashboard';
@@ -608,6 +748,10 @@
         }
         function closeModal() {
             document.getElementById('modal-backdrop').classList.add('hidden');
+            if (cloudUI.deferredRemoteUpdate) {
+                cloudUI.deferredRemoteUpdate = false;
+                renderAll();
+            }
         }
         function confirmAction(title, message, onConfirm) {
             pendingConfirmFn = onConfirm;
@@ -765,6 +909,268 @@
             document.getElementById('more-drawer').classList.add('hidden');
         }
 
+        /* =====================================================================
+           6-B. محرك واجهة السحابة (Firebase Firestore Sync Helpers)
+        ===================================================================== */
+        const RECOMMENDED_RULES_SNIPPET = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /ibrahim_erp_v1/{docId} {
+      allow read, write: if request.auth != null;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}`;
+
+        function fmtTimeShort(ts) {
+            if (!ts) return '—';
+            try {
+                return new Date(ts).toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', second: '2-digit', day: 'numeric', month: 'short' });
+            } catch (e) {
+                return new Date(ts).toISOString().slice(11, 19);
+            }
+        }
+
+        function getCloudBadgeInfo() {
+            if (!cloudUI.enabled) {
+                return { icon: '⏸️', text: 'مزامنة متوقفة', short: 'متوقفة', clsD: 'bg-slate-800/80 text-slate-400 border-slate-700', clsM: 'bg-slate-800 text-slate-400 border-slate-700' };
+            }
+            if (cloudUI.status === 'syncing') {
+                return { icon: '🔄', text: 'جاري المزامنة...', short: 'مزامنة', clsD: 'bg-sky-500/20 text-sky-300 border-sky-500/40', clsM: 'bg-sky-500/25 text-sky-200 border-sky-400/50' };
+            }
+            if (cloudUI.status === 'connected') {
+                const pendingTxt = cloudUI.pendingCount > 0 ? ` (${cloudUI.pendingCount} معلق)` : '';
+                return { icon: '🟢', text: `سحابة متصلة${pendingTxt}`, short: 'متصل', clsD: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30', clsM: 'bg-emerald-500/25 text-emerald-200 border-emerald-400/40' };
+            }
+            if (cloudUI.status === 'empty') {
+                return { icon: '🟡', text: 'جاهزة للرفع الأول', short: 'رفع أول', clsD: 'bg-amber-500/20 text-amber-200 border-amber-400/40', clsM: 'bg-amber-500/25 text-amber-200 border-amber-400/50' };
+            }
+            if (cloudUI.status === 'auth_needed') {
+                return { icon: '🔒', text: 'مطلوب دخول/صلاحية', short: 'صلاحية', clsD: 'bg-red-500/20 text-red-200 border-red-400/40', clsM: 'bg-red-500/30 text-red-200 border-red-400/50' };
+            }
+            if (cloudUI.status === 'offline') {
+                const pendingTxt = cloudUI.pendingCount > 0 ? ` (${cloudUI.pendingCount})` : '';
+                return { icon: '📴', text: `أوفلاين — محلي${pendingTxt}`, short: 'أوفلاين', clsD: 'bg-slate-700/70 text-slate-300 border-slate-600', clsM: 'bg-slate-700 text-slate-300 border-slate-600' };
+            }
+            if (cloudUI.status === 'error') {
+                return { icon: '🔴', text: 'خطأ في السحابة', short: 'خطأ', clsD: 'bg-red-500/25 text-red-200 border-red-400/40', clsM: 'bg-red-500/30 text-red-200 border-red-400/50' };
+            }
+            return { icon: '☁️', text: 'جاري الاتصال...', short: 'اتصال', clsD: 'bg-slate-800/80 text-slate-300 border-slate-700', clsM: 'bg-slate-800 text-slate-300 border-slate-700' };
+        }
+
+        function updateCloudUI() {
+            const info = getCloudBadgeInfo();
+            const bdD = document.getElementById('cloud-badge-d');
+            if (bdD) {
+                bdD.className = `w-full py-2 px-3 rounded-xl hover:brightness-110 text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition border ${info.clsD}`;
+                bdD.innerHTML = `<span>${info.icon}</span><span id="cloud-badge-text-d" class="truncate">${esc(info.text)}</span>`;
+            }
+            const bdM = document.getElementById('cloud-badge-m');
+            const biM = document.getElementById('cloud-badge-icon-m');
+            const btM = document.getElementById('cloud-badge-text-m');
+            if (bdM) bdM.className = `px-2 py-1.5 rounded-xl border text-[10px] font-extrabold whitespace-nowrap flex items-center gap-1 ${info.clsM}`;
+            if (biM) biM.textContent = info.icon;
+            if (btM) btM.textContent = info.short;
+
+            // شريط تنبيه علوي عند الحاجة (للإدارة فقط)
+            const banner = document.getElementById('cloud-banner');
+            if (banner) {
+                if (state.role === 'admin' && cloudUI.enabled && cloudUI.status === 'empty') {
+                    banner.className = 'no-print bg-amber-50 text-amber-900 border-b border-amber-200 px-4 py-2.5 text-xs font-extrabold flex flex-wrap items-center justify-between gap-2';
+                    banner.innerHTML = `
+                        <span>☁️ السحابة (${esc(FIREBASE_CONFIG.projectId)}) متصلة وفارغة حالياً — ارفع بياناتك الحالية لبدء المزامنة بين كل أجهزتك.</span>
+                        <button onclick="cloudUploadAll(false)" class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-extrabold whitespace-nowrap">⬆️ رفع بياناتي للسحابة الآن</button>
+                    `;
+                } else if (state.role === 'admin' && cloudUI.enabled && cloudUI.status === 'auth_needed') {
+                    banner.className = 'no-print bg-red-50 text-red-900 border-b border-red-200 px-4 py-2.5 text-xs font-extrabold flex flex-wrap items-center justify-between gap-2';
+                    banner.innerHTML = `
+                        <span>🔒 السحابة رفضت الوصول (permission-denied) — سجّل دخولك بحساب السحابة أو راجع قواعد Firestore Rules.</span>
+                        <button onclick="switchTab('settings')" class="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-[11px] font-extrabold whitespace-nowrap">⚙️ فتح إعدادات السحابة</button>
+                    `;
+                } else if (state.role === 'admin' && cloudUI.enabled && cloudUI.status === 'error') {
+                    banner.className = 'no-print bg-red-50 text-red-900 border-b border-red-200 px-4 py-2.5 text-xs font-extrabold flex flex-wrap items-center justify-between gap-2';
+                    banner.innerHTML = `
+                        <span>⚠️ تعذر الاتصال بـ Firestore (${esc(cloudUI.lastErrorCode || 'خطأ')}) — بياناتك محفوظة محلياً بأمان.</span>
+                        <button onclick="switchTab('settings')" class="px-3 py-1.5 rounded-xl bg-slateDark text-white text-[11px] font-extrabold whitespace-nowrap">عرض التفاصيل</button>
+                    `;
+                } else {
+                    banner.className = 'no-print hidden';
+                    banner.innerHTML = '';
+                }
+            }
+
+            // تحديث كارت السحابة داخل صفحة الإعدادات مباشرة إن كان مفتوحاً
+            const liveBox = document.getElementById('cloud-settings-live');
+            if (liveBox) {
+                liveBox.innerHTML = renderCloudStatusDetailsHtml();
+            }
+        }
+
+        function onCloudBadgeClick() {
+            if (state.role === 'admin') {
+                switchTab('settings');
+                return;
+            }
+            const info = getCloudBadgeInfo();
+            openModal('☁️ حالة اتصال السحابة', `
+                <div class="space-y-3 text-xs">
+                    <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 font-bold space-y-1.5">
+                        <div>الحالة: <span class="font-black">${info.icon} ${esc(info.text)}</span></div>
+                        <div>آخر مزامنة: <span class="text-slate-600">${esc(fmtTimeShort(cloudUI.lastSyncAt))}</span></div>
+                        <div>تعديلات في انتظار الرفع: <span class="font-black text-coolBlue">${cloudUI.pendingCount}</span></div>
+                    </div>
+                    <p class="text-[11px] text-slate-500 font-semibold leading-relaxed">أي تعديل على حالة الزيارات يُحفظ على جهازك فوراً، ويُرفع تلقائياً للسحابة بمجرد توفر الإنترنت.</p>
+                    <button onclick="if(window.__fbEngine) window.__fbEngine.flushPending(true); closeModal();" class="w-full py-2.5 rounded-xl bg-coolBlue text-white font-extrabold">🔄 محاولة المزامنة الآن</button>
+                </div>
+            `, 'max-w-sm');
+        }
+
+        function renderCloudStatusDetailsHtml() {
+            const info = getCloudBadgeInfo();
+            const errNote = cloudUI.lastError ? `<div class="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-[11px] font-bold" dir="ltr">${esc(cloudUI.lastErrorCode ? cloudUI.lastErrorCode + ': ' : '')}${esc(cloudUI.lastError)}</div>` : '';
+            return `
+                <div class="grid sm:grid-cols-2 gap-2.5 text-[11px]">
+                    <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200"><span class="text-slate-500 block font-bold">الحالة الحالية</span><span class="font-black text-slate-900">${info.icon} ${esc(info.text)}</span></div>
+                    <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200"><span class="text-slate-500 block font-bold">مشروع Firebase</span><span class="font-black text-coolBlue" dir="ltr">${esc(FIREBASE_CONFIG.projectId)}</span></div>
+                    <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200"><span class="text-slate-500 block font-bold">آخر مزامنة</span><span class="font-black text-slate-800">${esc(fmtTimeShort(cloudUI.lastSyncAt))}</span></div>
+                    <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200"><span class="text-slate-500 block font-bold">تعديلات معلقة للرفع</span><span class="font-black ${cloudUI.pendingCount ? 'text-warrantyOrange' : 'text-emerald-700'}">${cloudUI.pendingCount} قسم</span></div>
+                </div>
+                ${cloudUI.userEmail ? `<div class="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">🔐 مسجّل الدخول حالياً بـ: <span dir="ltr">${esc(cloudUI.userEmail)}</span></div>` : ''}
+                ${errNote}
+            `;
+        }
+
+        function scheduleCloudPush() {
+            if (!cloudUI.enabled) {
+                updateCloudUI();
+                return;
+            }
+            updateCloudUI();
+            clearTimeout(cloudSyncTimer);
+            cloudSyncTimer = setTimeout(() => {
+                if (window.__fbEngine) window.__fbEngine.flushPending(false);
+            }, 350);
+        }
+
+        function toggleCloudEnabled() {
+            cloudUI.enabled = !cloudUI.enabled;
+            try { localStorage.setItem(CLOUD_ENABLED_KEY, cloudUI.enabled ? '1' : '0'); } catch (e) {}
+            if (cloudUI.enabled) {
+                cloudUI.status = navigator.onLine ? 'connecting' : 'offline';
+                if (window.__fbEngine) window.__fbEngine.reconnect();
+                showToast('تم تفعيل المزامنة السحابية ✓');
+            } else {
+                cloudUI.status = 'paused';
+                if (window.__fbEngine) window.__fbEngine.disconnect();
+                showToast('تم إيقاف المزامنة السحابية — الحفظ محلي فقط');
+            }
+            updateCloudUI();
+            renderAll();
+        }
+
+        function cloudUploadAll(askConfirm = true) {
+            const doUpload = () => {
+                if (window.__fbEngine) window.__fbEngine.pushAll();
+                else showToast('محرك Firebase ما زال قيد التحميل، حاول بعد ثوانٍ', 'warn');
+            };
+            if (askConfirm && cloudUI.hasCloudData) {
+                confirmAction('تأكيد رفع واستبدال بيانات السحابة', 'سيتم رفع جميع بيانات هذا الجهاز الحالية واستبدال النسخة الموجودة على السحابة. هل أنت متأكد؟', doUpload);
+            } else {
+                doUpload();
+            }
+        }
+
+        function cloudPullAll() {
+            const msg = cloudUI.pendingCount > 0
+                ? `يوجد ${cloudUI.pendingCount} تعديل محلي لم يُرفع بعد. السحب من السحابة سيستبدل البيانات المحلية بأحدث نسخة على السحابة. هل تريد المتابعة؟`
+                : 'سيتم جلب أحدث نسخة من جميع البيانات من السحابة إلى هذا الجهاز. هل تريد المتابعة؟';
+            confirmAction('سحب أحدث نسخة من السحابة', msg, () => {
+                if (window.__fbEngine) window.__fbEngine.pullAll();
+                else showToast('محرك Firebase ما زال قيد التحميل، حاول بعد ثوانٍ', 'warn');
+            });
+        }
+
+        function cloudReconnect() {
+            if (window.__fbEngine) window.__fbEngine.reconnect();
+            else showToast('تحقق من اتصال الإنترنت ثم أعد المحاولة', 'warn');
+        }
+
+        function cloudAuthLogin() {
+            const email = (document.getElementById('fb-auth-email')?.value || '').trim();
+            const pass = (document.getElementById('fb-auth-pass')?.value || '').trim();
+            if (!email || !pass) { showToast('أدخل البريد الإلكتروني وكلمة المرور'); return; }
+            if (window.__fbEngine) window.__fbEngine.login(email, pass);
+        }
+
+        function cloudAuthRegister() {
+            const email = (document.getElementById('fb-auth-email')?.value || '').trim();
+            const pass = (document.getElementById('fb-auth-pass')?.value || '').trim();
+            if (!email || pass.length < 6) { showToast('أدخل بريداً صحيحاً وكلمة مرور من 6 أحرف على الأقل'); return; }
+            if (window.__fbEngine) window.__fbEngine.register(email, pass);
+        }
+
+        function cloudAuthLogout() {
+            if (window.__fbEngine) window.__fbEngine.logout();
+        }
+
+        function copyFirestoreRules() {
+            copyText(RECOMMENDED_RULES_SNIPPET);
+        }
+
+        function openFirestoreRulesModal() {
+            openModal('🔒 قواعد أمان Firestore المقترحة', `
+                <div class="space-y-3 text-xs">
+                    <p class="text-slate-700 font-semibold leading-relaxed">انسخ القواعد التالية وضعها في: <b>Firebase Console ← Firestore Database ← Rules ← Publish</b> بعد تفعيل <b>Authentication (Email/Password)</b> ليكون الوصول مقصوراً عليك فقط:</p>
+                    <pre dir="ltr" class="p-3 rounded-2xl bg-slateDark text-sky-300 text-[11px] font-mono overflow-x-auto leading-relaxed">${esc(RECOMMENDED_RULES_SNIPPET)}</pre>
+                    <p class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 p-2.5 rounded-xl font-bold leading-relaxed">⚠️ تنبيه أمني: وضع الاختبار (Test Mode) يتيح لأي شخص على الإنترنت قراءة أو تعديل بيانات العملاء والفواتير، وينتهي تلقائياً بعد ~30 يوماً. بعد تجربة النظام، فعّل <b>Authentication</b> وأضف حسابك ثم انشر القواعد أعلاه.</p>
+                    <button onclick="copyFirestoreRules()" class="w-full py-2.5 rounded-xl bg-coolBlue text-white font-extrabold">📋 نسخ القواعد</button>
+                </div>
+            `, 'max-w-lg');
+        }
+
+        function isModalInputFocused() {
+            const bd = document.getElementById('modal-backdrop');
+            if (!bd || bd.classList.contains('hidden')) return false;
+            const ae = document.activeElement;
+            if (!ae) return false;
+            return bd.contains(ae) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName);
+        }
+
+        function applyRemoteSection(key, payload, isInitialBatch = false) {
+            if (!SYNC_KEYS.includes(key) || !payload || typeof payload !== 'object') return false;
+            const val = payload.value;
+            const remoteTs = Number(payload.updatedAt) || 0;
+            const localTs = Number(localSectionTs[key]) || 0;
+            if (payload.updatedBy === DEVICE_ID && remoteTs <= localTs) return false;
+            if (pendingSyncKeys.has(key) && localTs > remoteTs) return false;
+
+            if (key === 'business') {
+                if (val && typeof val === 'object') {
+                    state.business = Object.assign({}, createDefaultState().business, val);
+                } else return false;
+            } else if (key === 'adminPin') {
+                state.adminPin = typeof val === 'string' ? val : '';
+            } else if (key === 'brands') {
+                if (Array.isArray(val) && val.length > 0) state.brands = val;
+                else return false;
+            } else {
+                if (Array.isArray(val)) state[key] = val;
+                else return false;
+            }
+
+            pendingSyncKeys.delete(key);
+            localSectionTs[key] = remoteTs || Date.now();
+            try { lastSectionHashes[key] = JSON.stringify(state[key]); } catch (e) {}
+            saveLocalSecrets(Object.assign({}, loadLocalSecrets(), { geminiApiKey: state.geminiApiKey || '' }));
+            saveStateLocalOnly();
+            saveSectionTs();
+            savePendingSections();
+            if (!isInitialBatch) return true;
+            return true;
+        }
+
         function renderNavigation() {
             const items = getAllowedNav();
             document.getElementById('sidebar-logo').innerHTML = BRAND_LOGO_SVG;
@@ -772,6 +1178,7 @@
             document.getElementById('sidebar-biz-name').textContent = state.business.name;
             document.getElementById('mobile-biz-name').textContent = state.business.name;
             document.getElementById('sidebar-phones').textContent = state.business.phones;
+            if (typeof updateCloudUI === 'function') updateCloudUI();
 
             const isTech = state.role === 'tech';
             document.getElementById('sidebar-role-badge').textContent = isTech ? '👷 وضع الفني المحدود' : 'وضع الإدارة الكامل';
@@ -2808,6 +3215,45 @@
                 <div class="space-y-4 max-w-3xl">
                     <h1 class="text-lg font-black text-slate-900">⚙️ الإعدادات والأمان والنسخ الاحتياطي</h1>
 
+                    <div class="bg-white rounded-3xl border border-sky-200 shadow-sm p-5 space-y-3.5 text-xs">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h2 class="font-black text-sm text-slate-900">☁️ السحابة والمزامنة المباشرة (Firebase Firestore)</h2>
+                                <p class="text-[11px] text-slate-500 font-semibold mt-0.5">تحفظ بياناتك سحابياً وتزامنها تلقائياً بين الموبايل والكمبيوتر وأجهزة الفنيين مع استمرار العمل أوفلاين.</p>
+                            </div>
+                            <button onclick="toggleCloudEnabled()" class="px-3 py-1.5 rounded-xl font-extrabold border text-[11px] ${cloudUI.enabled ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-700 border-slate-300'}">${cloudUI.enabled ? '✓ المزامنة مفعّلة' : 'تفعيل المزامنة'}</button>
+                        </div>
+
+                        <div id="cloud-settings-live" class="space-y-2">${renderCloudStatusDetailsHtml()}</div>
+
+                        <div class="flex flex-wrap gap-2">
+                            <button onclick="cloudUploadAll(true)" class="px-3.5 py-2 rounded-xl bg-coolBlue hover:bg-sky-600 text-white font-extrabold">⬆️ رفع بياناتي للسحابة</button>
+                            <button onclick="cloudPullAll()" class="px-3.5 py-2 rounded-xl bg-slateDark hover:bg-slate-800 text-white font-extrabold">⬇️ سحب من السحابة</button>
+                            <button onclick="cloudReconnect()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold">🔄 إعادة الاتصال</button>
+                            <button onclick="openFirestoreRulesModal()" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-extrabold">🔒 قواعد الأمان (Rules)</button>
+                        </div>
+
+                        <div class="pt-3 border-t border-slate-100 space-y-2">
+                            <div class="font-extrabold text-slate-800">🔐 تسجيل دخول حساب السحابة (اختياري عند تفعيل Email/Password في Firebase Auth)</div>
+                            ${cloudUI.userEmail ? `
+                                <div class="flex flex-wrap items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
+                                    <span class="font-bold text-emerald-800">الحساب النشط: <span dir="ltr">${esc(cloudUI.userEmail)}</span></span>
+                                    <button onclick="cloudAuthLogout()" class="px-3 py-1.5 rounded-lg bg-white border border-red-200 text-red-600 font-extrabold">تسجيل الخروج</button>
+                                </div>
+                            ` : `
+                                <div class="grid sm:grid-cols-2 gap-2">
+                                    <input id="fb-auth-email" type="email" dir="ltr" placeholder="name@example.com" class="p-2.5 rounded-xl border border-slate-300 font-bold">
+                                    <input id="fb-auth-pass" type="password" dir="ltr" placeholder="كلمة المرور (6 أحرف+)" class="p-2.5 rounded-xl border border-slate-300 font-bold">
+                                </div>
+                                <div class="flex flex-wrap gap-2">
+                                    <button onclick="cloudAuthLogin()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold">دخول للحساب</button>
+                                    <button onclick="cloudAuthRegister()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold">إنشاء حساب جديد</button>
+                                </div>
+                            `}
+                            <p class="text-[11px] text-slate-500 font-semibold">• مفتاح <b>Gemini API</b> ووضع العرض (إدارة/فني) يظلّان <b>محليين على هذا الجهاز فقط</b> ولا يُرفعان للسحابة لحماية خصوصيتك.</p>
+                        </div>
+                    </div>
+
                     <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-3 text-xs">
                         <h2 class="font-black text-sm text-slate-900">بيانات النشاط والفواتير</h2>
                         <div class="grid sm:grid-cols-2 gap-3">
@@ -2850,6 +3296,7 @@
             state.business.tagline = document.getElementById('st-tag').value.trim();
             state.adminPin = document.getElementById('st-pin').value.trim();
             state.geminiApiKey = document.getElementById('st-gkey').value.trim();
+            saveLocalSecrets(Object.assign({}, loadLocalSecrets(), { geminiApiKey: state.geminiApiKey }));
             commitState('تم حفظ الإعدادات بنجاح ✓');
         }
         function downloadBackup() {
@@ -2926,10 +3373,382 @@
             }
         }
 
-        // تشغيل التطبيق بعد تحميل الصفحة بالكامل
+        // تشغيل التطبيق فوراً عند تحميل الصفحة (أوفلاين أولاً، ثم يتصل بالسحابة تلقائياً)
         window.onload = function() {
             renderAll();
+            if (window.__fbEngine) window.__fbEngine.start();
         };
+        window.addEventListener('online', () => {
+            if (cloudUI.enabled) {
+                cloudUI.status = 'connecting';
+                updateCloudUI();
+                if (window.__fbEngine) window.__fbEngine.flushPending(false);
+            }
+        });
+        window.addEventListener('offline', () => {
+            if (cloudUI.enabled) {
+                cloudUI.status = 'offline';
+                updateCloudUI();
+            }
+        });
+    </script>
+
+    <!-- ==================== محرك المزامنة السحابية Firebase Firestore (SDK v13.5.1) ==================== -->
+    <script type="module">
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
+        import {
+            getFirestore, doc, setDoc, getDocs, collection, onSnapshot
+        } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+        import {
+            getAuth, onAuthStateChanged, signInWithEmailAndPassword,
+            createUserWithEmailAndPassword, signOut
+        } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
+
+        let fbApp = null;
+        let db = null;
+        let auth = null;
+        let unsubSnapshot = null;
+        let isPushing = false;
+        let firstSnapDone = false;
+
+        function setErr(err, fallbackMsg) {
+            const code = err?.code || '';
+            cloudUI.lastErrorCode = code;
+            cloudUI.lastError = err?.message || fallbackMsg || '';
+            if (code === 'permission-denied') {
+                cloudUI.status = 'auth_needed';
+            } else if (!navigator.onLine || code === 'unavailable') {
+                cloudUI.status = 'offline';
+            } else {
+                cloudUI.status = 'error';
+            }
+            updateCloudUI();
+        }
+
+        function ensureFirebase() {
+            if (!fbApp) {
+                fbApp = initializeApp(FIREBASE_CONFIG);
+                db = getFirestore(fbApp);
+                try {
+                    auth = getAuth(fbApp);
+                    onAuthStateChanged(auth, (user) => {
+                        cloudUI.userEmail = user?.email || '';
+                        cloudUI.userUid = user?.uid || '';
+                        updateCloudUI();
+                        // عند تسجيل الدخول بعد permission-denied نعيد فتح الاستماع السحابي تلقائياً
+                        if (user && cloudUI.enabled && cloudUI.status === 'auth_needed') {
+                            attachListener();
+                            flushPending(false);
+                        }
+                    });
+                } catch (authErr) {
+                    console.warn('Firebase Auth init skipped:', authErr);
+                }
+            }
+            return !!db;
+        }
+
+        function detachListener() {
+            if (typeof unsubSnapshot === 'function') {
+                try { unsubSnapshot(); } catch (e) {}
+                unsubSnapshot = null;
+            }
+        }
+
+        function attachListener() {
+            if (!cloudUI.enabled) {
+                cloudUI.status = 'paused';
+                updateCloudUI();
+                return;
+            }
+            if (!navigator.onLine) {
+                cloudUI.status = 'offline';
+                updateCloudUI();
+                return;
+            }
+            ensureFirebase();
+            detachListener();
+            firstSnapDone = false;
+            cloudUI.status = 'connecting';
+            updateCloudUI();
+
+            const colRef = collection(db, CLOUD_COLLECTION);
+            unsubSnapshot = onSnapshot(colRef, { includeMetadataChanges: false }, (snapshot) => {
+                cloudUI.lastError = '';
+                cloudUI.lastErrorCode = '';
+                if (snapshot.empty) {
+                    cloudUI.hasCloudData = false;
+                    cloudUI.status = 'empty';
+                    firstSnapDone = true;
+                    updateCloudUI();
+                    return;
+                }
+
+                cloudUI.hasCloudData = true;
+                cloudUI.lastSyncAt = Date.now();
+                let updatedAny = false;
+                const isFirst = !firstSnapDone;
+
+                snapshot.docChanges().forEach((change) => {
+                    if (change.type === 'removed') return;
+                    if (change.doc.metadata?.hasPendingWrites) return;
+                    const id = change.doc.id;
+                    if (id === 'meta') return;
+                    const data = change.doc.data();
+                    if (applyRemoteSection(id, data, isFirst)) {
+                        updatedAny = true;
+                    }
+                });
+
+                firstSnapDone = true;
+                cloudUI.status = 'connected';
+                updateCloudUI();
+
+                if (updatedAny) {
+                    if (isModalInputFocused()) {
+                        cloudUI.deferredRemoteUpdate = true;
+                    } else {
+                        renderAll();
+                        if (!isFirst) showToast('☁️ تم تحديث البيانات تلقائياً من السحابة');
+                    }
+                }
+
+                // لو فيه تعديلات محلية معلقة (أوفلاين) ارفعها الآن
+                if (pendingSyncKeys.size > 0) {
+                    flushPending(false);
+                }
+            }, (err) => {
+                console.error('Firestore listener error:', err);
+                setErr(err, 'تعذر قراءة البيانات من السحابة');
+            });
+        }
+
+        async function writeSectionDoc(key, nowTs) {
+            const ref = doc(db, CLOUD_COLLECTION, key);
+            await setDoc(ref, {
+                value: state[key],
+                updatedAt: nowTs,
+                updatedBy: DEVICE_ID
+            });
+            localSectionTs[key] = nowTs;
+            pendingSyncKeys.delete(key);
+        }
+
+        async function pushAll(showMsg = true) {
+            if (!cloudUI.enabled) {
+                showToast('فعّل المزامنة السحابية أولاً من الإعدادات', 'warn');
+                return;
+            }
+            if (!navigator.onLine) {
+                cloudUI.status = 'offline';
+                updateCloudUI();
+                showToast('لا يوجد اتصال بالإنترنت حالياً — محفوظ محلياً', 'warn');
+                return;
+            }
+            if (isPushing) return;
+            isPushing = true;
+            cloudUI.status = 'syncing';
+            updateCloudUI();
+            try {
+                ensureFirebase();
+                const nowTs = Date.now();
+                for (const key of SYNC_KEYS) {
+                    await writeSectionDoc(key, nowTs);
+                }
+                await setDoc(doc(db, CLOUD_COLLECTION, 'meta'), {
+                    initialized: true,
+                    schemaVersion: 1,
+                    projectId: FIREBASE_CONFIG.projectId,
+                    lastSyncAt: nowTs,
+                    lastUpdatedBy: DEVICE_ID
+                });
+                saveSectionTs();
+                savePendingSections();
+                lastSectionHashes = snapshotSectionHashes();
+                cloudUI.hasCloudData = true;
+                cloudUI.lastSyncAt = nowTs;
+                cloudUI.lastError = '';
+                cloudUI.lastErrorCode = '';
+                cloudUI.status = 'connected';
+                updateCloudUI();
+                if (showMsg) showToast('☁️ تم رفع جميع البيانات للسحابة بنجاح ✓');
+                if (!unsubSnapshot) attachListener();
+            } catch (err) {
+                console.error('pushAll error:', err);
+                setErr(err, 'تعذر رفع البيانات للسحابة');
+                if (err?.code === 'permission-denied') {
+                    showToast('السحابة رفضت الكتابة — راجع قواعد Firestore أو سجّل الدخول', 'error');
+                } else {
+                    showToast('تعذر الرفع للسحابة — بياناتك ما زالت محفوظة محلياً', 'error');
+                }
+            } finally {
+                isPushing = false;
+            }
+        }
+
+        async function flushPending(manual = false) {
+            if (!cloudUI.enabled) return;
+            if (!navigator.onLine) {
+                cloudUI.status = 'offline';
+                updateCloudUI();
+                if (manual) showToast('أنت غير متصل بالإنترنت حالياً', 'warn');
+                return;
+            }
+            if (pendingSyncKeys.size === 0) {
+                if (manual) {
+                    if (cloudUI.hasCloudData === false) pushAll(true);
+                    else showToast('✓ كل بياناتك متزامنة بالفعل');
+                }
+                return;
+            }
+            // إذا كانت السحابة فارغة تماماً نرفع كل الأقسام أول مرة لضمان تناسق الأجهزة الأخرى
+            if (cloudUI.hasCloudData === false) {
+                await pushAll(manual);
+                return;
+            }
+            if (isPushing) return;
+            isPushing = true;
+            cloudUI.status = 'syncing';
+            updateCloudUI();
+            try {
+                ensureFirebase();
+                const nowTs = Date.now();
+                const keysToPush = [...pendingSyncKeys];
+                for (const key of keysToPush) {
+                    await writeSectionDoc(key, nowTs);
+                }
+                await setDoc(doc(db, CLOUD_COLLECTION, 'meta'), {
+                    initialized: true,
+                    schemaVersion: 1,
+                    projectId: FIREBASE_CONFIG.projectId,
+                    lastSyncAt: nowTs,
+                    lastUpdatedBy: DEVICE_ID
+                });
+                saveSectionTs();
+                savePendingSections();
+                cloudUI.hasCloudData = true;
+                cloudUI.lastSyncAt = nowTs;
+                cloudUI.lastError = '';
+                cloudUI.lastErrorCode = '';
+                cloudUI.status = 'connected';
+                updateCloudUI();
+                if (manual) showToast('☁️ تمت المزامنة بنجاح ✓');
+            } catch (err) {
+                console.error('flushPending error:', err);
+                setErr(err, 'تعذر إرسال التعديلات للسحابة');
+                if (manual) showToast('تعذر المزامنة حالياً — محفوظة للرفع لاحقاً', 'error');
+            } finally {
+                isPushing = false;
+            }
+        }
+
+        async function pullAll() {
+            if (!cloudUI.enabled) {
+                showToast('فعّل المزامنة السحابية أولاً', 'warn');
+                return;
+            }
+            if (!navigator.onLine) {
+                showToast('لا يوجد اتصال بالإنترنت للسحب', 'warn');
+                return;
+            }
+            cloudUI.status = 'syncing';
+            updateCloudUI();
+            try {
+                ensureFirebase();
+                const snap = await getDocs(collection(db, CLOUD_COLLECTION));
+                if (snap.empty) {
+                    cloudUI.hasCloudData = false;
+                    cloudUI.status = 'empty';
+                    updateCloudUI();
+                    showToast('السحابة فارغة حالياً — لم يتم تغيير بياناتك المحلية', 'warn');
+                    return;
+                }
+                pendingSyncKeys.clear();
+                localSectionTs = {};
+                snap.forEach((d) => {
+                    if (d.id === 'meta') return;
+                    const data = d.data();
+                    // فرض السحب الكامل حتى لو كان نفس الجهاز
+                    if (data && typeof data === 'object') {
+                        const copy = Object.assign({}, data, { updatedBy: 'cloud_pull' });
+                        applyRemoteSection(d.id, copy, true);
+                    }
+                });
+                cloudUI.hasCloudData = true;
+                cloudUI.lastSyncAt = Date.now();
+                cloudUI.lastError = '';
+                cloudUI.lastErrorCode = '';
+                cloudUI.status = 'connected';
+                updateCloudUI();
+                renderAll();
+                showToast('⬇️ تم سحب أحدث نسخة من السحابة بنجاح ✓');
+            } catch (err) {
+                console.error('pullAll error:', err);
+                setErr(err, 'تعذر سحب البيانات من السحابة');
+                showToast('تعذر السحب — تأكد من الاتصال والصلاحيات', 'error');
+            }
+        }
+
+        async function login(email, pass) {
+            try {
+                ensureFirebase();
+                if (!auth) { showToast('Firebase Auth غير متاح في هذا المتصفح', 'error'); return; }
+                await signInWithEmailAndPassword(auth, email, pass);
+                cloudUI.lastError = '';
+                cloudUI.lastErrorCode = '';
+                showToast('تم تسجيل الدخول للسحابة بنجاح ✓');
+                if (cloudUI.enabled) attachListener();
+                renderAll();
+            } catch (err) {
+                console.error('login error:', err);
+                showToast('فشل تسجيل الدخول: ' + (err?.code || 'تحقق من البريد وكلمة المرور'), 'error');
+            }
+        }
+
+        async function register(email, pass) {
+            try {
+                ensureFirebase();
+                if (!auth) { showToast('Firebase Auth غير متاح في هذا المتصفح', 'error'); return; }
+                await createUserWithEmailAndPassword(auth, email, pass);
+                cloudUI.lastError = '';
+                cloudUI.lastErrorCode = '';
+                showToast('تم إنشاء الحساب وتسجيل الدخول ✓');
+                if (cloudUI.enabled) attachListener();
+                renderAll();
+            } catch (err) {
+                console.error('register error:', err);
+                showToast('تعذر إنشاء الحساب: ' + (err?.code || 'تأكد من تفعيل Email/Password في Firebase'), 'error');
+            }
+        }
+
+        async function logout() {
+            try {
+                if (auth) await signOut(auth);
+                cloudUI.userEmail = '';
+                cloudUI.userUid = '';
+                showToast('تم تسجيل الخروج من السحابة');
+                renderAll();
+            } catch (err) {
+                showToast('حدث خطأ أثناء تسجيل الخروج', 'error');
+            }
+        }
+
+        window.__fbEngine = {
+            start: () => attachListener(),
+            reconnect: () => attachListener(),
+            disconnect: () => detachListener(),
+            pushAll,
+            flushPending,
+            pullAll,
+            login,
+            register,
+            logout
+        };
+
+        // إذا تم تحميل الموديول بعد window.onload
+        if (document.readyState === 'complete') {
+            attachListener();
+        }
     </script>
 </body>
 </html>
