@@ -1057,16 +1057,34 @@
                         ${!isTech ? `<button onclick="openApptModal()" class="px-4 py-2 rounded-xl bg-coolBlue text-white text-xs font-extrabold">+ موعد جديد</button>` : ''}
                     </div>
                     <div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2.5">
-                        <input type="search" value="${esc(apptSearch)}" oninput="apptSearch=this.value;renderAll()" placeholder="ابحث باسم العميل أو المنطقة أو العطل..." class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold">
+                        <input id="appt-search-inp" type="search" value="${esc(apptSearch)}" oninput="apptSearch=this.value;updateApptResultsOnly()" placeholder="ابحث باسم العميل أو المنطقة أو العطل..." class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold">
                         <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
                             ${['الكل', ...APPT_STATUSES].map(st => `<button onclick="apptFilterStatus='${st}';renderAll()" class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap border ${apptFilterStatus === st ? 'bg-slateDark text-white border-slateDark' : 'bg-slate-50 text-slate-700 border-slate-200'}">${st}</button>`).join('')}
                         </div>
                     </div>
-                    <div class="grid md:grid-cols-2 gap-3.5">
+                    <div id="appt-results-wrap" class="grid md:grid-cols-2 gap-3.5">
                         ${list.length ? list.map(a => renderApptCard(a)).join('') : '<div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs font-bold text-slate-400">لا توجد مواعيد مطابقة.</div>'}
                     </div>
                 </div>
             `;
+        }
+
+        function updateApptResultsOnly() {
+            const wrap = document.getElementById('appt-results-wrap');
+            if (!wrap) return;
+            const isTech = state.role === 'tech';
+            let list = [...state.appointments];
+            if (isTech) list = list.filter(a => !state.activeTechId || a.techId === state.activeTechId);
+            if (apptFilterStatus !== 'الكل') list = list.filter(a => a.status === apptFilterStatus);
+            const q = apptSearch.trim().toLowerCase();
+            if (q) {
+                list = list.filter(a => {
+                    const c = getClient(a.clientId);
+                    return `${c?.name || ''} ${c?.phone || ''} ${a.area || ''} ${a.issue || ''} ${a.deviceLabel || ''}`.toLowerCase().includes(q);
+                });
+            }
+            list.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+            wrap.innerHTML = list.length ? list.map(a => renderApptCard(a)).join('') : '<div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs font-bold text-slate-400">لا توجد مواعيد مطابقة.</div>';
         }
 
         function openApptModal(apptId) {
@@ -1207,54 +1225,70 @@
                         <button onclick="openClientModal()" class="px-4 py-2 rounded-xl bg-coolBlue text-white text-xs font-extrabold">+ عميل جديد (مع GPS)</button>
                     </div>
                     <div class="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap gap-2 items-center">
-                        <input id="client-search-inp" type="search" value="${esc(clientSearch)}" oninput="clientSearch=this.value;renderAll()" placeholder="ابحث باسم العميل أو الموبايل أو المنطقة..." class="flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold">
+                        <input id="client-search-inp" type="search" value="${esc(clientSearch)}" oninput="clientSearch=this.value;updateClientResultsOnly()" placeholder="ابحث باسم العميل أو الموبايل أو المنطقة..." class="flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold">
                         <button onclick="toggleClientOverdue()" class="px-3 py-2 rounded-xl text-xs font-extrabold border ${clientOnlyOverdue ? 'bg-warrantyOrange text-white border-warrantyOrange' : 'bg-orange-50 text-warrantyOrange border-orange-200'}">
                             📡 رادار الصيف (+6 شهور)
                         </button>
                     </div>
-                    <div class="grid md:grid-cols-2 gap-3.5">
-                        ${list.length ? list.map(c => `
-                            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
-                                <div class="flex items-start justify-between gap-2">
-                                    <div>
-                                        <div class="font-black text-slate-900 text-sm">${esc(c.name)}</div>
-                                        <div class="text-xs font-bold text-slate-500" dir="ltr">${esc(c.phone)}</div>
-                                        <div class="text-[11px] text-slate-600 font-semibold">📍 ${esc(c.area || '-')} ${c.address ? '— ' + esc(c.address) : ''}</div>
-                                    </div>
-                                    <div class="flex gap-1">
-                                        <button onclick="openClientModal('${c.id}')" class="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs" title="تعديل">✏️</button>
-                                        <button onclick="deleteClient('${c.id}')" class="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="حذف">🗑️</button>
-                                    </div>
-                                </div>
-                                ${c.notes ? `<div class="text-[11px] bg-amber-50 text-amber-800 border border-amber-200 rounded-xl px-2.5 py-1.5 font-semibold">🔒 ملاحظة إدارية: ${esc(c.notes)}</div>` : ''}
-                                <div class="space-y-1.5">
-                                    <div class="flex items-center justify-between text-[11px] font-extrabold text-slate-600">
-                                        <span>الأجهزة المسجلة (${(c.devices || []).length})</span>
-                                        <button onclick="openDeviceModal('${c.id}')" class="text-coolBlue hover:underline">+ إضافة جهاز</button>
-                                    </div>
-                                    ${(c.devices || []).map(d => {
-                                        const old = daysSince(d.lastService) >= 180;
-                                        return `<div class="p-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-[11px]">
-                                            <div>
-                                                <div class="font-extrabold text-slate-800">❄️ ${esc(d.brand)} ${esc(d.model)}</div>
-                                                <div class="text-slate-500">${esc(d.type)} • فريون ${esc(d.gas)} • آخر صيانة: ${esc(d.lastService || 'غير مسجل')} ${old ? '<span class="text-warrantyOrange font-black">(مستحق غسيل)</span>' : ''}</div>
-                                            </div>
-                                            <div class="flex gap-1 shrink-0">
-                                                <button onclick="openQRModal('${c.id}','${d.id}')" class="px-2 py-1 rounded-lg bg-slateDark text-white font-bold text-[10px]">QR</button>
-                                                <button onclick="deleteDevice('${c.id}','${d.id}')" class="px-1.5 py-1 rounded-lg bg-red-50 text-red-600 font-bold text-[10px]">×</button>
-                                            </div>
-                                        </div>`;
-                                    }).join('') || '<div class="text-[11px] text-slate-400">لا توجد أجهزة مسجلة لهذا العميل.</div>'}
-                                </div>
-                                <div class="flex flex-wrap gap-1.5 text-[11px]">
-                                    ${c.mapsUrl ? `<a href="${esc(c.mapsUrl)}" target="_blank" class="px-3 py-1.5 rounded-xl bg-sky-50 text-coolBlue font-extrabold border border-sky-200">📍 فتح اللوكيشن</a>` : ''}
-                                    <button onclick="openWA('${esc(c.phone)}', 'السلام عليكم أ/ ${esc(c.name)}، معكم ${esc(state.business.name)} ❄️ موسم الصيف يقترب ويسعدنا حجز موعد صيانة وغسيل أجهزتكم بأفضل كفاءة.')" class="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 font-extrabold border border-emerald-200">📲 واتساب</button>
-                                </div>
-                            </div>
-                        `).join('') : '<div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs font-bold text-slate-400">لا يوجد عملاء مطابقون للبحث.</div>'}
+                    <div id="client-results-wrap" class="grid md:grid-cols-2 gap-3.5">
+                        ${list.length ? list.map(c => renderSingleClientCard(c)).join('') : '<div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs font-bold text-slate-400">لا يوجد عملاء مطابقون للبحث.</div>'}
                     </div>
                 </div>
             `;
+        }
+
+        function renderSingleClientCard(c) {
+            return `
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <div class="font-black text-slate-900 text-sm">${esc(c.name)}</div>
+                            <div class="text-xs font-bold text-slate-500" dir="ltr">${esc(c.phone)}</div>
+                            <div class="text-[11px] text-slate-600 font-semibold">📍 ${esc(c.area || '-')} ${c.address ? '— ' + esc(c.address) : ''}</div>
+                        </div>
+                        <div class="flex gap-1">
+                            <button onclick="openClientModal('${c.id}')" class="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs" title="تعديل">✏️</button>
+                            <button onclick="deleteClient('${c.id}')" class="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs" title="حذف">🗑️</button>
+                        </div>
+                    </div>
+                    ${c.notes ? `<div class="text-[11px] bg-amber-50 text-amber-800 border border-amber-200 rounded-xl px-2.5 py-1.5 font-semibold">🔒 ملاحظة إدارية: ${esc(c.notes)}</div>` : ''}
+                    <div class="space-y-1.5">
+                        <div class="flex items-center justify-between text-[11px] font-extrabold text-slate-600">
+                            <span>الأجهزة المسجلة (${(c.devices || []).length})</span>
+                            <button onclick="openDeviceModal('${c.id}')" class="text-coolBlue hover:underline">+ إضافة جهاز</button>
+                        </div>
+                        ${(c.devices || []).map(d => {
+                            const old = daysSince(d.lastService) >= 180;
+                            return `<div class="p-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-[11px]">
+                                <div>
+                                    <div class="font-extrabold text-slate-800">❄️ ${esc(d.brand)} ${esc(d.model)}</div>
+                                    <div class="text-slate-500">${esc(d.type)} • فريون ${esc(d.gas)} • آخر صيانة: ${esc(d.lastService || 'غير مسجل')} ${old ? '<span class="text-warrantyOrange font-black">(مستحق غسيل)</span>' : ''}</div>
+                                </div>
+                                <div class="flex gap-1 shrink-0">
+                                    <button onclick="openQRModal('${c.id}','${d.id}')" class="px-2 py-1 rounded-lg bg-slateDark text-white font-bold text-[10px]">QR</button>
+                                    <button onclick="deleteDevice('${c.id}','${d.id}')" class="px-1.5 py-1 rounded-lg bg-red-50 text-red-600 font-bold text-[10px]">×</button>
+                                </div>
+                            </div>`;
+                        }).join('') || '<div class="text-[11px] text-slate-400">لا توجد أجهزة مسجلة لهذا العميل.</div>'}
+                    </div>
+                    <div class="flex flex-wrap gap-1.5 text-[11px]">
+                        ${c.mapsUrl ? `<a href="${esc(c.mapsUrl)}" target="_blank" class="px-3 py-1.5 rounded-xl bg-sky-50 text-coolBlue font-extrabold border border-sky-200">📍 فتح اللوكيشن</a>` : ''}
+                        <button onclick="openWA('${esc(c.phone)}', 'السلام عليكم أ/ ${esc(c.name)}، معكم ${esc(state.business.name)} ❄️ موسم الصيف يقترب ويسعدنا حجز موعد صيانة وغسيل أجهزتكم بأفضل كفاءة.')" class="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 font-extrabold border border-emerald-200">📲 واتساب</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function updateClientResultsOnly() {
+            const wrap = document.getElementById('client-results-wrap');
+            if (!wrap) return;
+            const q = clientSearch.trim().toLowerCase();
+            const list = state.clients.filter(c => {
+                if (clientOnlyOverdue && !(c.devices || []).some(d => daysSince(d.lastService) >= 180)) return false;
+                if (!q) return true;
+                return `${c.name} ${c.phone} ${c.area} ${c.address}`.toLowerCase().includes(q);
+            });
+            wrap.innerHTML = list.length ? list.map(c => renderSingleClientCard(c)).join('') : '<div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs font-bold text-slate-400">لا يوجد عملاء مطابقون للبحث.</div>';
         }
 
         function openClientModal(clientId, autoGps = false) {
@@ -1478,7 +1512,7 @@
 
                     <!-- Search & HP Filter -->
                     <div class="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap gap-2 items-center">
-                        <input type="search" value="${esc(pricingSearch)}" oninput="pricingSearch=this.value;renderAll()" placeholder="بحث شامل: اكتب كود الموديل (XP12 / 53QH) أو الوصف (كونسيلد / إنفرتر)..." class="flex-1 min-w-[210px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold">
+                        <input id="pricing-search-inp" type="search" value="${esc(pricingSearch)}" oninput="pricingSearch=this.value;updatePricingRowsOnly()" placeholder="بحث شامل: اكتب كود الموديل (XP12 / 53QH) أو الوصف (كونسيلد / إنفرتر)..." class="flex-1 min-w-[210px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold">
                         <div class="flex gap-1 overflow-x-auto no-scrollbar">
                             ${['الكل', '1.5', '2.25', '3', '4', '5', '6+'].map(hp => `<button onclick="setPricingHP('${hp}')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border ${pricingHP === hp ? 'bg-slateDark text-white border-slateDark' : 'bg-slate-50 text-slate-700 border-slate-200'}">${hp === 'الكل' ? 'الكل' : hp + ' ح'}</button>`).join('')}
                         </div>
@@ -1498,34 +1532,56 @@
                                     <th class="p-3">إجراءات</th>
                                 </tr>
                             </thead>
-                            <tbody class="divide-y divide-slate-100">
-                                ${rows.length ? rows.map(({ b, m }) => {
-                                    const key = `${b.id}|${m.id}`;
-                                    const disc = Number(b.extraDiscountPct) || 0;
-                                    const netCost = Math.round(Number(m.dealerPrice) * (1 - disc / 100));
-                                    const inCmp = compareSelection.includes(key);
-                                    return `<tr class="hover:bg-slate-50">
-                                        <td class="p-3"><div class="text-[10px] font-extrabold text-coolBlue">${esc(b.shortName)}</div><div class="font-black text-slate-900" dir="ltr">${esc(m.code)}</div></td>
-                                        <td class="p-3"><div class="font-bold text-slate-800">${esc(m.desc)}</div><div class="text-[10px] text-slate-500">${esc(m.type)} • ${esc(m.cooling)} • ${esc(m.gas || '')}</div></td>
-                                        <td class="p-3 font-black">${esc(m.hp)} ح</td>
-                                        <td class="p-3 font-bold">${fmtMoney(m.dealerPrice)}</td>
-                                        <td class="p-3 font-black text-emerald-700">${fmtMoney(netCost)}</td>
-                                        <td class="p-3 font-bold text-slate-700">${m.userPrice ? fmtMoney(m.userPrice) : '-'}</td>
-                                        <td class="p-3 whitespace-nowrap">
-                                            <div class="flex gap-1">
-                                                <button onclick="calcSelectedKey='${key}';goPricingTab('calc')" class="px-2 py-1 rounded-lg bg-sky-50 text-coolBlue font-bold text-[10px]" title="تسعير فوري">🧮</button>
-                                                <button onclick="toggleCompareItem('${key}')" class="px-2 py-1 rounded-lg font-bold text-[10px] ${inCmp ? 'bg-warrantyOrange text-white' : 'bg-slate-100 text-slate-700'}" title="مقارنة">${inCmp ? '✓ مقارنة' : '+ مقارنة'}</button>
-                                                <button onclick="openModelModal('${b.id}','${m.id}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px]">✏️</button>
-                                                <button onclick="deleteModel('${b.id}','${m.id}')" class="px-2 py-1 rounded-lg bg-red-50 text-red-600 text-[10px]">🗑️</button>
-                                            </div>
-                                        </td>
-                                    </tr>`;
-                                }).join('') : `<tr><td colspan="7" class="p-8 text-center text-slate-400 font-bold">لا توجد موديلات مطابقة للبحث.</td></tr>`}
+                            <tbody id="pricing-tbody" class="divide-y divide-slate-100">
+                                ${renderPricingRowsHtml(rows)}
                             </tbody>
                         </table>
                     </div>
                 </div>
             `;
+        }
+
+        function renderPricingRowsHtml(rows) {
+            if (!rows.length) return `<tr><td colspan="7" class="p-8 text-center text-slate-400 font-bold">لا توجد موديلات مطابقة للبحث.</td></tr>`;
+            return rows.map(({ b, m }) => {
+                const key = `${b.id}|${m.id}`;
+                const disc = Number(b.extraDiscountPct) || 0;
+                const netCost = Math.round(Number(m.dealerPrice) * (1 - disc / 100));
+                const inCmp = compareSelection.includes(key);
+                return `<tr class="hover:bg-slate-50">
+                    <td class="p-3"><div class="text-[10px] font-extrabold text-coolBlue">${esc(b.shortName)}</div><div class="font-black text-slate-900" dir="ltr">${esc(m.code)}</div></td>
+                    <td class="p-3"><div class="font-bold text-slate-800">${esc(m.desc)}</div><div class="text-[10px] text-slate-500">${esc(m.type)} • ${esc(m.cooling)} • ${esc(m.gas || '')}</div></td>
+                    <td class="p-3 font-black">${esc(m.hp)} ح</td>
+                    <td class="p-3 font-bold">${fmtMoney(m.dealerPrice)}</td>
+                    <td class="p-3 font-black text-emerald-700">${fmtMoney(netCost)}</td>
+                    <td class="p-3 font-bold text-slate-700">${m.userPrice ? fmtMoney(m.userPrice) : '-'}</td>
+                    <td class="p-3 whitespace-nowrap">
+                        <div class="flex gap-1">
+                            <button onclick="calcSelectedKey='${key}';goPricingTab('calc')" class="px-2 py-1 rounded-lg bg-sky-50 text-coolBlue font-bold text-[10px]" title="تسعير فوري">🧮</button>
+                            <button onclick="toggleCompareItem('${key}')" class="px-2 py-1 rounded-lg font-bold text-[10px] ${inCmp ? 'bg-warrantyOrange text-white' : 'bg-slate-100 text-slate-700'}" title="مقارنة">${inCmp ? '✓ مقارنة' : '+ مقارنة'}</button>
+                            <button onclick="openModelModal('${b.id}','${m.id}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px]">✏️</button>
+                            <button onclick="deleteModel('${b.id}','${m.id}')" class="px-2 py-1 rounded-lg bg-red-50 text-red-600 text-[10px]">🗑️</button>
+                        </div>
+                    </td>
+                </tr>`;
+            }).join('');
+        }
+
+        function updatePricingRowsOnly() {
+            const tbody = document.getElementById('pricing-tbody');
+            if (!tbody) return;
+            const isAll = activeBrandId === 'all';
+            const q = pricingSearch.trim().toLowerCase();
+            const rows = [];
+            state.brands.forEach(b => {
+                if (!isAll && b.id !== activeBrandId) return;
+                b.models.forEach(m => {
+                    if (pricingHP !== 'الكل' && m.hp !== pricingHP) return;
+                    if (q && !`${b.name} ${b.shortName} ${m.code} ${m.desc} ${m.type} ${m.hp} ${m.cooling}`.toLowerCase().includes(q)) return;
+                    rows.push({ b, m });
+                });
+            });
+            tbody.innerHTML = renderPricingRowsHtml(rows);
         }
 
         function renderInstantCalc() {
@@ -2553,31 +2609,49 @@
                         <select onchange="setErrBrand(this.value)" class="px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-extrabold">
                             ${brands.map(b => `<option value="${esc(b)}" ${errBrand === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}
                         </select>
-                        <input type="search" value="${esc(errQuery)}" oninput="errQuery=this.value;renderAll()" placeholder="اكتب كود العطل (مثال: EC أو EH 00 أو CH05 أو E6)..." class="flex-1 min-w-[180px] px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold">
+                        <input id="err-search-inp" type="search" value="${esc(errQuery)}" oninput="errQuery=this.value;updateErrorResultsOnly()" placeholder="اكتب كود العطل (مثال: EC أو EH 00 أو CH05 أو E6)..." class="flex-1 min-w-[180px] px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold">
                         <button onclick="openAIErrorModal()" class="px-3.5 py-2.5 rounded-xl bg-warrantyOrange hover:bg-orange-600 text-white text-xs font-extrabold whitespace-nowrap">🤖 تشخيص كود نادر بـ AI</button>
                     </div>
-                    <div class="grid md:grid-cols-2 gap-3.5">
-                        ${filtered.length ? filtered.map(item => `
-                            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2.5 text-xs">
-                                <div class="flex items-start justify-between gap-2">
-                                    <div>
-                                        <span class="px-2 py-0.5 rounded-lg bg-slateDark text-sky-400 font-black text-xs" dir="ltr">${esc(item.code)}</span>
-                                        <span class="mr-1.5 font-extrabold text-slate-600">${esc(item.brand)}</span>
-                                    </div>
-                                    <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${item.severity === 'عاجل' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}">${esc(item.severity || 'متوسط')}</span>
-                                </div>
-                                <div class="font-black text-slate-900 text-sm">${esc(item.title)}</div>
-                                <div class="text-slate-600 font-semibold"><b>السبب المحتمل:</b> ${esc(item.causes)}</div>
-                                <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 whitespace-pre-line font-bold text-slate-800 leading-relaxed">${esc(item.steps)}</div>
-                                <div class="flex items-center justify-between gap-2 pt-1 text-[10px] text-slate-500">
-                                    <span class="font-bold truncate">📘 المرجع: ${esc(item.source_ref || 'مرجع مخصص')}</span>
-                                    <button onclick="copyText(${JSON.stringify(`${item.brand} (${item.code}): ${item.title}\n${item.steps}`)})" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 font-extrabold shrink-0">نسخ</button>
-                                </div>
-                            </div>
-                        `).join('') : `<div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-3 text-xs font-bold text-slate-500"><div>لم يتم العثور على هذا الكود في القاعدة المدمجة.</div><button onclick="openAIErrorModal()" class="px-4 py-2 rounded-xl bg-warrantyOrange text-white font-extrabold">🤖 اطلب تشخيص هذا الكود الآن عبر AI</button></div>`}
+                    <div id="err-results-wrap" class="grid md:grid-cols-2 gap-3.5">
+                        ${renderErrorCardsHtml(filtered)}
                     </div>
                 </div>
             `;
+        }
+
+        function renderErrorCardsHtml(filtered) {
+            if (!filtered.length) return `<div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-3 text-xs font-bold text-slate-500"><div>لم يتم العثور على هذا الكود في القاعدة المدمجة.</div><button onclick="openAIErrorModal()" class="px-4 py-2 rounded-xl bg-warrantyOrange text-white font-extrabold">🤖 اطلب تشخيص هذا الكود الآن عبر AI</button></div>`;
+            return filtered.map(item => `
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2.5 text-xs">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <span class="px-2 py-0.5 rounded-lg bg-slateDark text-sky-400 font-black text-xs" dir="ltr">${esc(item.code)}</span>
+                            <span class="mr-1.5 font-extrabold text-slate-600">${esc(item.brand)}</span>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${item.severity === 'عاجل' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}">${esc(item.severity || 'متوسط')}</span>
+                    </div>
+                    <div class="font-black text-slate-900 text-sm">${esc(item.title)}</div>
+                    <div class="text-slate-600 font-semibold"><b>السبب المحتمل:</b> ${esc(item.causes)}</div>
+                    <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 whitespace-pre-line font-bold text-slate-800 leading-relaxed">${esc(item.steps)}</div>
+                    <div class="flex items-center justify-between gap-2 pt-1 text-[10px] text-slate-500">
+                        <span class="font-bold truncate">📘 المرجع: ${esc(item.source_ref || 'مرجع مخصص')}</span>
+                        <button onclick="copyText(${JSON.stringify(`${item.brand} (${item.code}): ${item.title}\n${item.steps}`)})" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 font-extrabold shrink-0">نسخ</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function updateErrorResultsOnly() {
+            const wrap = document.getElementById('err-results-wrap');
+            if (!wrap) return;
+            const all = getAllErrorCodes();
+            const q = errQuery.trim().toLowerCase();
+            const filtered = all.filter(x => {
+                if (errBrand !== 'الكل' && x.brand !== errBrand) return false;
+                if (!q) return true;
+                return `${x.code} ${x.title} ${x.causes} ${x.brand} ${x.source_ref || ''}`.toLowerCase().includes(q);
+            });
+            wrap.innerHTML = renderErrorCardsHtml(filtered);
         }
 
         function openAIErrorModal() {
