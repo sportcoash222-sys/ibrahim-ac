@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>إبراهيم للتكييف والتبريد | نظام الإدارة المتكامل v1.1 السحابي</title>
+    <title>إبراهيم للتكييف والتبريد | نظام الإدارة المتكامل v1.4 السحابي</title>
     <!-- Favicon SVG بالشعار الرسمي لإبراهيم للتكييف والتبريد -->
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23161B22'/%3E%3Ccircle cx='42' cy='50' r='26' fill='%230EA5E9'/%3E%3Ccircle cx='42' cy='50' r='17' fill='%23161B22'/%3E%3Cpath d='M42 35c5 4 5 10 0 15-5-5-5-11 0-15zm13 15c-4 5-10 5-15 0 5-5 11-5 15 0zm-13 15c-5-4-5-10 0-15 5 5 5 11 0 15zm-13-15c4-5 10-5 15 0-5 5-11 5-15 0z' fill='%2329B6F6'/%3E%3Cpath d='M52 28l18-8 18 8v22c0 16-10 26-18 30-8-4-18-14-18-30V28z' fill='%23F97316'/%3E%3Cpath d='M62 49l6 6 12-13' fill='none' stroke='%23161B22' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
     <!-- خط Cairo العربي الحديث -->
@@ -441,7 +441,7 @@
         const CLOUD_DEVICE_KEY = 'ibrahim_hvac_device_id';
         const CLOUD_TS_KEY = 'ibrahim_hvac_section_ts';
         const CLOUD_COLLECTION = 'ibrahim_erp_v1';
-        const SYNC_KEYS = ['business', 'adminPin', 'brands', 'clients', 'appointments', 'techs', 'techLogs', 'inventory', 'invoices', 'expenses', 'customErrorCodes', 'catalogLinks'];
+        const SYNC_KEYS = ['business', 'adminPin', 'copperPricing', 'appDefaults', 'brands', 'clients', 'appointments', 'techs', 'techLogs', 'inventory', 'invoices', 'expenses', 'customErrorCodes', 'catalogLinks'];
 
         // إعدادات مشروع Firebase السحابي (ibrahim-ac-cloud)
         const FIREBASE_CONFIG = {
@@ -515,6 +515,30 @@
             deferredRemoteUpdate: false
         };
 
+        function getDefaultCopperPricing() {
+            return {
+                prices: {
+                    '1.5': '',
+                    '2.25': '',
+                    '3': '',
+                    '4': '',
+                    '5': ''
+                },
+                laborPerRoom: '',
+                note: ''
+            };
+        }
+
+        function getDefaultAppDefaults() {
+            return {
+                calcMarginPct: '',
+                calcFixedProfit: '',
+                calcInstallCost: '',
+                defaultWarrantyMonths: '',
+                defaultInvoiceNotes: ''
+            };
+        }
+
         function createDefaultState() {
             const today = todayISO();
             return {
@@ -530,6 +554,8 @@
                 },
                 adminPin: '',
                 geminiApiKey: '',
+                copperPricing: getDefaultCopperPricing(),
+                appDefaults: getDefaultAppDefaults(),
                 brands: getDefaultBrands(),
                 clients: [
                     {
@@ -612,6 +638,10 @@
                 return Object.assign({}, def, parsed, {
                     geminiApiKey: migratedKey,
                     business: Object.assign({}, def.business, parsed.business || {}),
+                    copperPricing: Object.assign({}, def.copperPricing, parsed.copperPricing || {}, {
+                        prices: Object.assign({}, def.copperPricing.prices, (parsed.copperPricing && parsed.copperPricing.prices) || {})
+                    }),
+                    appDefaults: Object.assign({}, def.appDefaults, parsed.appDefaults || {}),
                     brands: Array.isArray(parsed.brands) && parsed.brands.length ? parsed.brands : getDefaultBrands(),
                     catalogLinks: Array.isArray(parsed.catalogLinks) ? parsed.catalogLinks : getDefaultCatalogLinks(),
                     customErrorCodes: Array.isArray(parsed.customErrorCodes) ? parsed.customErrorCodes : []
@@ -678,13 +708,18 @@
         let clientOnlyOverdue = false;
         let pricingSubTab = 'list'; // list | calc | compare | room | copper | ai
         let activeBrandId = 'all';
+        let selectedBrandIds = []; // لو فاضي = الكل، لو فيه 1 أو أكتر = فلترة/مقارنة بينهم
         let pricingSearch = '';
         let pricingHP = 'الكل';
+        let pricingTypeFilter = 'الكل'; // الكل | إنفرتر | عادي | تجاري
+        let pricingCoolFilter = 'الكل'; // الكل | بارد فقط | بارد ساخن
+        let liveDealerDiscOverride = ''; // خصم تاجر سريع على الشاشة (اختياري)
+        let liveMarginPctOverride = null; // null = يستخدم القيمة المحفوظة في appDefaults
+        let liveFixedProfitOverride = null;
         let calcSelectedKey = 'carrier|ca12';
         let compareSelection = [];
         let copperRooms = [
-            { name: 'غرفة النوم الرئيسية', hp: '1.5', meters: 6 },
-            { name: 'الريسبشن', hp: '3', meters: 8 }
+            { name: '', hp: '1.5', meters: '', customPrice: null }
         ];
         let invoiceFilter = 'الكل';
         let financeSubTab = 'techs'; // techs | stock | cash
@@ -1152,6 +1187,17 @@ service cloud.firestore {
                 } else return false;
             } else if (key === 'adminPin') {
                 state.adminPin = typeof val === 'string' ? val : '';
+            } else if (key === 'copperPricing') {
+                if (val && typeof val === 'object') {
+                    const defCp = getDefaultCopperPricing();
+                    state.copperPricing = Object.assign({}, defCp, val, {
+                        prices: Object.assign({}, defCp.prices, val.prices || {})
+                    });
+                } else return false;
+            } else if (key === 'appDefaults') {
+                if (val && typeof val === 'object') {
+                    state.appDefaults = Object.assign({}, getDefaultAppDefaults(), val);
+                } else return false;
             } else if (key === 'brands') {
                 if (Array.isArray(val) && val.length > 0) state.brands = val;
                 else return false;
@@ -1510,12 +1556,12 @@ service cloud.firestore {
                     ${!isTech ? `
                         <div class="col-span-2"><label class="font-bold block mb-1">العميل *</label><select id="ap-client" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold">${clientOpts}</select></div>
                         <div><label class="font-bold block mb-1">التاريخ</label><input id="ap-date" type="date" value="${esc(a?.date || todayISO())}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
-                        <div><label class="font-bold block mb-1">الساعة</label><input id="ap-time" type="time" value="${esc(a?.time || '12:00')}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                        <div><label class="font-bold block mb-1">الساعة</label><input id="ap-time" type="time" value="${esc(a?.time || '')}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                         <div><label class="font-bold block mb-1">نوع الخدمة</label><select id="ap-type" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold">${['صيانة / كشف عطل', 'تركيب جديد', 'تأسيس نحاس', 'غسيل وتجهيز صيف', 'شحن فريون', 'فك ونقل'].map(v => `<option ${a?.type === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
                         <div><label class="font-bold block mb-1">المنطقة</label><input id="ap-area" value="${esc(a?.area || '')}" placeholder="مثال: أكتوبر / الدقي" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                         <div class="col-span-2"><label class="font-bold block mb-1">الجهاز</label><input id="ap-dev" value="${esc(a?.deviceLabel || '')}" placeholder="مثال: كاريير 2.25 سبليت" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                         <div><label class="font-bold block mb-1">الفني المسؤول</label><select id="ap-tech" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold">${techOpts}</select></div>
-                        <div><label class="font-bold block mb-1">التكلفة التقديرية</label><input id="ap-price" type="number" value="${a?.estimatedPrice ?? 0}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                        <div><label class="font-bold block mb-1">التكلفة التقديرية</label><input id="ap-price" type="number" value="${a?.estimatedPrice ?? ''}" placeholder="0" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                     ` : ''}
                     <div class="col-span-2"><label class="font-bold block mb-1">حالة أمر الشغل</label><select id="ap-status" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold">${APPT_STATUSES.map(s => `<option ${a?.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
                     <div class="col-span-2"><label class="font-bold block mb-1">وصف العطل / المطلوب</label><textarea id="ap-issue" rows="2" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold">${esc(a?.issue || '')}</textarea></div>
@@ -1838,16 +1884,129 @@ service cloud.firestore {
         }
 
         /* =====================================================================
-           11. محرك تسعير التكييفات والليستات (131 موديلاً + أدوات البيع)
+           11. محرك تسعير التكييفات والليستات (بحث عربي ذكي + مقارنة + فاتورة فورية)
         ===================================================================== */
+        function getModelCategory(m) {
+            const t = String(m?.type || '');
+            const isCommercial = /كونسيلد|داكت|كاسيت|فري ستاند/i.test(t);
+            const isInverter = /إنفرتر|انفرتر|inverter/i.test(t);
+            return {
+                isInverter,
+                isCommercial,
+                simpleType: isInverter ? 'إنفرتر' : 'عادي',
+                badgeType: isCommercial ? t : (isInverter ? '⚡ إنفرتر' : '❄️ عادي')
+            };
+        }
+
+        function getArabicModelTitle(b, m) {
+            const cat = getModelCategory(m);
+            const hpTxt = m.hp === '6+' ? '6 حصان+' : `${m.hp} حصان`;
+            return `${b.shortName} ${hpTxt} • ${cat.simpleType} • ${m.cooling}`;
+        }
+
+        function getLivePricingParams(brand) {
+            const ad = Object.assign({}, getDefaultAppDefaults(), state.appDefaults || {});
+            const disc = liveDealerDiscOverride !== '' && liveDealerDiscOverride !== null
+                ? (Number(liveDealerDiscOverride) || 0)
+                : (Number(brand?.extraDiscountPct) || 0);
+            const marginPct = liveMarginPctOverride !== null
+                ? (Number(liveMarginPctOverride) || 0)
+                : (Number(ad.calcMarginPct) || 0);
+            const fixedProfit = liveFixedProfitOverride !== null
+                ? (Number(liveFixedProfitOverride) || 0)
+                : (Number(ad.calcFixedProfit) || 0);
+            const installCost = Number(ad.calcInstallCost) || 0;
+            return { disc, marginPct, fixedProfit, installCost };
+        }
+
+        function computeModelPricing(brand, model) {
+            const p = getLivePricingParams(brand);
+            const dealer = Number(model.dealerPrice) || 0;
+            const netCost = Math.round(dealer * (1 - p.disc / 100));
+            const profit = Math.round(netCost * (p.marginPct / 100)) + p.fixedProfit;
+            const sellPrice = netCost + profit;
+            const official = Number(model.userPrice) || 0;
+            return {
+                dealer,
+                disc: p.disc,
+                marginPct: p.marginPct,
+                fixedProfit: p.fixedProfit,
+                installCost: p.installCost,
+                netCost,
+                profit,
+                sellPrice,
+                official
+            };
+        }
+
+        function toggleBrandChip(brandId) {
+            if (brandId === 'all') {
+                selectedBrandIds = [];
+                activeBrandId = 'all';
+            } else {
+                if (selectedBrandIds.includes(brandId)) {
+                    selectedBrandIds = selectedBrandIds.filter(x => x !== brandId);
+                } else {
+                    selectedBrandIds.push(brandId);
+                }
+                activeBrandId = selectedBrandIds.length === 1 ? selectedBrandIds[0] : 'all';
+            }
+            renderAll();
+        }
+        function setPricingTypeFilter(v) { pricingTypeFilter = v; renderAll(); }
+        function setPricingCoolFilter(v) { pricingCoolFilter = v; renderAll(); }
+        function onLivePricingInput(field, val) {
+            if (field === 'disc') liveDealerDiscOverride = val;
+            else if (field === 'margin') liveMarginPctOverride = val === '' ? '' : val;
+            else if (field === 'fixed') liveFixedProfitOverride = val === '' ? '' : val;
+            updatePricingRowsOnly();
+        }
+        function resetPricingFilters() {
+            selectedBrandIds = [];
+            activeBrandId = 'all';
+            pricingHP = 'الكل';
+            pricingTypeFilter = 'الكل';
+            pricingCoolFilter = 'الكل';
+            pricingSearch = '';
+            renderAll();
+        }
+
+        function createInvoiceFromModel(key, includeInstall = false, customUnitSell = null, customInstall = null) {
+            const item = getFlatModels().find(x => x.key === key);
+            if (!item) return;
+            const calc = computeModelPricing(item.brand, item.model);
+            const unitSell = customUnitSell !== null ? customUnitSell : calc.sellPrice;
+            const install = customInstall !== null ? customInstall : (includeInstall ? calc.installCost : 0);
+            const arabicName = getArabicModelTitle(item.brand, item.model);
+            tempInvItems = [
+                {
+                    desc: `توريد تكييف ${arabicName} — موديل ${item.model.code}`,
+                    qty: 1,
+                    price: unitSell
+                }
+            ];
+            if (install > 0) {
+                tempInvItems.push({
+                    desc: 'تركيب وحامل ومستلزمات التوريد',
+                    qty: 1,
+                    price: install
+                });
+            }
+            openInvoiceModal('', {
+                kind: 'فاتورة',
+                keepItems: true,
+                notes: item.brand.warrantyNote || ''
+            });
+        }
+
         function renderPricing() {
             const tabs = [
-                { id: 'list', label: '📋 الليستات والبحث الشامل' },
-                { id: 'calc', label: '🧮 حاسبة الخصم والمكسب' },
-                { id: 'compare', label: `⚖️ مقارنة للعميل (${compareSelection.length}/3)` },
-                { id: 'room', label: '📐 قدرة الغرفة (حصان)' },
+                { id: 'list', label: '🔍 البحث والأسعار' },
+                { id: 'compare', label: `⚖️ مقارنة (${compareSelection.length}/4)` },
+                { id: 'calc', label: '🧮 حاسبة المكسب' },
+                { id: 'room', label: '📐 قدرة الغرفة' },
                 { id: 'copper', label: '🧱 تأسيس النحاس' },
-                { id: 'ai', label: '🤖 استيراد ليستة (AI)' }
+                { id: 'ai', label: '🤖 استيراد (AI)' }
             ];
             let body = '';
             if (pricingSubTab === 'list') body = renderPricingList();
@@ -1861,7 +2020,7 @@ service cloud.firestore {
                 <div class="space-y-4">
                     <div>
                         <h1 class="text-lg font-black text-slate-900">🏷️ محرك تسعير التكييفات والليستات</h1>
-                        <p class="text-xs text-slate-500 font-semibold">يشمل جميع الموديلات الرسمية (${getFlatModels().length} موديلاً) مع إمكانية التعديل والحذف والإضافة في أي وقت.</p>
+                        <p class="text-xs text-slate-500 font-semibold">اختار الماركة والقدرة والنوع بضغطة واحدة ليظهر لك السعر بالعربي واضح قدام العميل (${getFlatModels().length} موديلاً).</p>
                     </div>
                     <div class="flex gap-2 overflow-x-auto no-scrollbar pb-1">
                         ${tabs.map(t => `<button onclick="setPricingSubTab('${t.id}')" class="px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border ${pricingSubTab === t.id ? 'bg-slateDark text-white border-slateDark' : 'bg-white text-slate-700 border-slate-200'}">${t.label}</button>`).join('')}
@@ -1871,144 +2030,235 @@ service cloud.firestore {
             `;
         }
 
-        function renderPricingList() {
-            const isAll = activeBrandId === 'all';
-            const totalCount = getFlatModels().length;
-            const activeBrand = state.brands.find(b => b.id === activeBrandId);
+        function getFilteredPricingRows() {
             const q = pricingSearch.trim().toLowerCase();
-
-            let rows = [];
+            const rows = [];
             state.brands.forEach(b => {
-                if (!isAll && b.id !== activeBrandId) return;
+                if (selectedBrandIds.length > 0 && !selectedBrandIds.includes(b.id)) return;
                 b.models.forEach(m => {
                     if (pricingHP !== 'الكل' && m.hp !== pricingHP) return;
+                    const cat = getModelCategory(m);
+                    if (pricingTypeFilter === 'إنفرتر' && !cat.isInverter) return;
+                    if (pricingTypeFilter === 'عادي' && (cat.isInverter || cat.isCommercial)) return;
+                    if (pricingTypeFilter === 'تجاري' && !cat.isCommercial) return;
+                    if (pricingCoolFilter !== 'الكل' && m.cooling !== pricingCoolFilter) return;
                     if (q && !`${b.name} ${b.shortName} ${m.code} ${m.desc} ${m.type} ${m.hp} ${m.cooling}`.toLowerCase().includes(q)) return;
                     rows.push({ b, m });
                 });
             });
+            return rows;
+        }
+
+        function renderPricingList() {
+            const totalCount = getFlatModels().length;
+            const singleBrand = selectedBrandIds.length === 1 ? state.brands.find(b => b.id === selectedBrandIds[0]) : null;
+            const rows = getFilteredPricingRows();
+            const ad = Object.assign({}, getDefaultAppDefaults(), state.appDefaults || {});
+            const curMargin = liveMarginPctOverride !== null ? liveMarginPctOverride : (ad.calcMarginPct ?? '');
+            const curFixed = liveFixedProfitOverride !== null ? liveFixedProfitOverride : (ad.calcFixedProfit ?? '');
 
             return `
-                <div class="space-y-3.5">
-                    <!-- Brand Chips -->
-                    <div class="flex flex-wrap gap-2">
-                        <button onclick="setActiveBrandId('all')" class="px-3 py-1.5 rounded-xl text-xs font-extrabold border ${isAll ? 'bg-coolBlue text-white border-coolBlue' : 'bg-white text-slate-700 border-slate-200'}">الكل (${totalCount})</button>
-                        ${state.brands.map(b => {
-                            const isStale = daysSince(b.updatedAt) > 14;
-                            return `<button onclick="setActiveBrandId('${b.id}')" class="px-3 py-1.5 rounded-xl text-xs font-extrabold border flex items-center gap-1.5 ${activeBrandId === b.id ? 'bg-coolBlue text-white border-coolBlue' : 'bg-white text-slate-700 border-slate-200'}">
-                                <span>${esc(b.shortName)} (${b.models.length})</span>
-                                ${isStale ? '<span class="w-2 h-2 rounded-full bg-amber-400" title="قائمة قديمة +14 يوم"></span>' : ''}
-                            </button>`;
-                        }).join('')}
-                        <button onclick="openBrandModal()" class="px-3 py-1.5 rounded-xl text-xs font-extrabold border border-dashed border-coolBlue text-coolBlue bg-sky-50">+ ماركة جديدة</button>
+                <div class="space-y-3">
+                    <!-- 1. اختيار ماركة أو أكثر للمقارنة الفورية -->
+                    <div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-[11px] font-extrabold text-slate-600">1️⃣ اختار الماركة (تقدر تختار أكتر من ماركة مع بعض زي كاريير + ميديا):</span>
+                            ${(selectedBrandIds.length || pricingHP !== 'الكل' || pricingTypeFilter !== 'الكل' || pricingCoolFilter !== 'الكل' || pricingSearch) ? `<button onclick="resetPricingFilters()" class="text-[11px] font-extrabold text-red-600 hover:underline">مسح الفلاتر</button>` : ''}
+                        </div>
+                        <div class="flex flex-wrap gap-1.5">
+                            <button onclick="toggleBrandChip('all')" class="px-3 py-1.5 rounded-xl text-xs font-extrabold border ${selectedBrandIds.length === 0 ? 'bg-coolBlue text-white border-coolBlue' : 'bg-slate-50 text-slate-700 border-slate-200'}">الكل (${totalCount})</button>
+                            ${state.brands.map(b => {
+                                const isSel = selectedBrandIds.includes(b.id);
+                                const isStale = daysSince(b.updatedAt) > 14;
+                                return `<button onclick="toggleBrandChip('${b.id}')" class="px-3 py-1.5 rounded-xl text-xs font-extrabold border flex items-center gap-1.5 ${isSel ? 'bg-coolBlue text-white border-coolBlue shadow-xs' : 'bg-white text-slate-700 border-slate-200'}">
+                                    <span>${isSel ? '✓ ' : ''}${esc(b.shortName)} (${b.models.length})</span>
+                                    ${b.extraDiscountPct ? `<span class="text-[10px] px-1 rounded ${isSel ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700'}">-${b.extraDiscountPct}%</span>` : ''}
+                                    ${isStale ? '<span class="w-2 h-2 rounded-full bg-amber-400" title="قائمة قديمة +14 يوم"></span>' : ''}
+                                </button>`;
+                            }).join('')}
+                            <button onclick="openBrandModal()" class="px-3 py-1.5 rounded-xl text-xs font-extrabold border border-dashed border-coolBlue text-coolBlue bg-sky-50">+ ماركة</button>
+                        </div>
+
+                        <!-- 2. فلاتر القدرة والنوع والتبريد -->
+                        <div class="grid sm:grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+                            <div class="space-y-1">
+                                <div class="text-[10px] font-extrabold text-slate-500">2️⃣ القدرة (حصان)</div>
+                                <div class="flex flex-wrap gap-1">
+                                    ${['الكل', '1.5', '2.25', '3', '4', '5', '6+'].map(hp => `<button onclick="setPricingHP('${hp}')" class="px-2 py-1 rounded-lg text-[11px] font-extrabold border ${pricingHP === hp ? 'bg-slateDark text-white border-slateDark' : 'bg-slate-50 text-slate-700 border-slate-200'}">${hp === 'الكل' ? 'الكل' : hp + ' ح'}</button>`).join('')}
+                                </div>
+                            </div>
+                            <div class="space-y-1">
+                                <div class="text-[10px] font-extrabold text-slate-500">3️⃣ النوع (عادي / إنفرتر)</div>
+                                <div class="flex flex-wrap gap-1">
+                                    ${[
+                                        { id: 'الكل', label: 'الكل' },
+                                        { id: 'إنفرتر', label: '⚡ إنفرتر' },
+                                        { id: 'عادي', label: '❄️ عادي' },
+                                        { id: 'تجاري', label: '🏢 كونسيلد/فري' }
+                                    ].map(t => `<button onclick="setPricingTypeFilter('${t.id}')" class="px-2 py-1 rounded-lg text-[11px] font-extrabold border ${pricingTypeFilter === t.id ? 'bg-slateDark text-white border-slateDark' : 'bg-slate-50 text-slate-700 border-slate-200'}">${t.label}</button>`).join('')}
+                                </div>
+                            </div>
+                            <div class="space-y-1">
+                                <div class="text-[10px] font-extrabold text-slate-500">4️⃣ التبريد</div>
+                                <div class="flex flex-wrap gap-1">
+                                    ${[
+                                        { id: 'الكل', label: 'الكل' },
+                                        { id: 'بارد فقط', label: '❄️ بارد فقط' },
+                                        { id: 'بارد ساخن', label: '🔥 بارد ساخن' }
+                                    ].map(c => `<button onclick="setPricingCoolFilter('${c.id}')" class="px-2 py-1 rounded-lg text-[11px] font-extrabold border ${pricingCoolFilter === c.id ? 'bg-slateDark text-white border-slateDark' : 'bg-slate-50 text-slate-700 border-slate-200'}">${c.label}</button>`).join('')}
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- بحث نصي إضافي -->
+                        <input id="pricing-search-inp" type="search" value="${esc(pricingSearch)}" oninput="pricingSearch=this.value;updatePricingRowsOnly()" placeholder="بحث اختياري بالاسم أو الكود (مثلاً: XCOOL أو Optimax أو XP12)..." class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold">
                     </div>
 
-                    ${activeBrand ? `
-                        <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <!-- شريط التسعير الفوري (خصم التاجر + مكسبك) -->
+                    <div class="bg-slateDark text-white rounded-2xl p-3 space-y-2 text-xs">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="font-extrabold text-sky-400">💰 حاسبة السعر الفورية للعميل (تتحدث مباشرة في كل الكروت تحت)</span>
+                            ${singleBrand ? `<button onclick="openBrandModal('${singleBrand.id}')" class="text-[11px] text-amber-300 font-extrabold hover:underline">⚙️ حفظ خصم ${esc(singleBrand.shortName)} الدائم (${singleBrand.extraDiscountPct || 0}%)</button>` : ''}
+                        </div>
+                        <div class="grid grid-cols-3 gap-2">
                             <div>
-                                <div class="font-black text-slate-900">${esc(activeBrand.name)} <span class="text-coolBlue">(خصم تجاري إضافي: ${activeBrand.extraDiscountPct || 0}%)</span></div>
-                                <div class="text-[11px] text-slate-500 font-semibold">آخر تحديث: ${esc(activeBrand.updatedAt)} ${daysSince(activeBrand.updatedAt) > 14 ? '<span class="text-amber-600 font-extrabold">⚠️ قديمة</span>' : ''} • ${esc(activeBrand.warrantyNote || '')}</div>
+                                <label class="text-[10px] text-slate-300 font-bold block mb-1">خصم التاجر (%)</label>
+                                <input type="number" step="0.5" min="0" value="${esc(liveDealerDiscOverride)}" placeholder="${singleBrand ? (singleBrand.extraDiscountPct || 0) + '% (تلقائي)' : 'تلقائي لكل ماركة'}" oninput="onLivePricingInput('disc', this.value)" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-black text-center">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-slate-300 font-bold block mb-1">نسبة مكسبك (%)</label>
+                                <input type="number" step="0.5" min="0" value="${esc(curMargin)}" placeholder="0%" oninput="onLivePricingInput('margin', this.value)" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-emerald-300 font-black text-center">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-slate-300 font-bold block mb-1">أو مكسب ثابت (ج.م)</label>
+                                <input type="number" min="0" value="${esc(curFixed)}" placeholder="0" oninput="onLivePricingInput('fixed', this.value)" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-orange-300 font-black text-center">
+                            </div>
+                        </div>
+                    </div>
+
+                    ${singleBrand ? `
+                        <div class="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div>
+                                <div class="font-black text-slate-900">${esc(singleBrand.name)} <span class="text-coolBlue">(خصم تجاري محفوظ: ${singleBrand.extraDiscountPct || 0}%)</span></div>
+                                <div class="text-[11px] text-slate-500 font-semibold">آخر تحديث: ${esc(singleBrand.updatedAt)} • ${esc(singleBrand.warrantyNote || '')}</div>
                             </div>
                             <div class="flex flex-wrap gap-1.5">
-                                <button onclick="openBulkModal('${activeBrand.id}')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 font-extrabold">± تعديل جماعي %</button>
-                                <button onclick="openModelModal('${activeBrand.id}')" class="px-2.5 py-1.5 rounded-xl bg-coolBlue text-white font-extrabold">+ موديل</button>
-                                <button onclick="openBrandModal('${activeBrand.id}')" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 font-extrabold">⚙️ خصم الماركة</button>
-                                <button onclick="deleteBrand('${activeBrand.id}')" class="px-2.5 py-1.5 rounded-xl bg-red-50 text-red-600 font-extrabold">🗑️</button>
+                                <button onclick="openBulkModal('${singleBrand.id}')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 font-extrabold">± تعديل جماعي %</button>
+                                <button onclick="openModelModal('${singleBrand.id}')" class="px-2.5 py-1.5 rounded-xl bg-coolBlue text-white font-extrabold">+ موديل</button>
+                                <button onclick="openBrandModal('${singleBrand.id}')" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 font-extrabold">⚙️ خصم الماركة</button>
+                                <button onclick="deleteBrand('${singleBrand.id}')" class="px-2.5 py-1.5 rounded-xl bg-red-50 text-red-600 font-extrabold">🗑️</button>
                             </div>
                         </div>
                     ` : ''}
 
-                    <!-- Search & HP Filter -->
-                    <div class="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap gap-2 items-center">
-                        <input id="pricing-search-inp" type="search" value="${esc(pricingSearch)}" oninput="pricingSearch=this.value;updatePricingRowsOnly()" placeholder="بحث شامل: اكتب كود الموديل (XP12 / 53QH) أو الوصف (كونسيلد / إنفرتر)..." class="flex-1 min-w-[210px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold">
-                        <div class="flex gap-1 overflow-x-auto no-scrollbar">
-                            ${['الكل', '1.5', '2.25', '3', '4', '5', '6+'].map(hp => `<button onclick="setPricingHP('${hp}')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border ${pricingHP === hp ? 'bg-slateDark text-white border-slateDark' : 'bg-slate-50 text-slate-700 border-slate-200'}">${hp === 'الكل' ? 'الكل' : hp + ' ح'}</button>`).join('')}
-                        </div>
+                    <!-- عداد النتائج + كروت الأجهزة الواضحة بالعربي -->
+                    <div class="flex items-center justify-between text-xs px-1">
+                        <span id="pricing-count-lbl" class="font-extrabold text-slate-600">المعروض الآن: ${rows.length} جهاز</span>
+                        ${compareSelection.length ? `<button onclick="setPricingSubTab('compare')" class="px-3 py-1 rounded-xl bg-warrantyOrange text-white font-extrabold text-[11px]">⚖️ افتح المقارنة (${compareSelection.length}) ←</button>` : ''}
                     </div>
-
-                    <!-- Table -->
-                    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
-                        <table class="w-full text-xs text-right min-w-[760px]">
-                            <thead class="bg-slate-50 font-extrabold text-slate-600 border-b border-slate-200">
-                                <tr>
-                                    <th class="p-3">الماركة / الكود</th>
-                                    <th class="p-3">الوصف</th>
-                                    <th class="p-3">القدرة</th>
-                                    <th class="p-3">التجاري</th>
-                                    <th class="p-3">التكلفة بعد الخصم</th>
-                                    <th class="p-3">سعر المستهلك</th>
-                                    <th class="p-3">إجراءات</th>
-                                </tr>
-                            </thead>
-                            <tbody id="pricing-tbody" class="divide-y divide-slate-100">
-                                ${renderPricingRowsHtml(rows)}
-                            </tbody>
-                        </table>
+                    <div id="pricing-cards-wrap" class="grid md:grid-cols-2 gap-3">
+                        ${renderPricingCardsHtml(rows)}
                     </div>
                 </div>
             `;
         }
 
-        function renderPricingRowsHtml(rows) {
-            if (!rows.length) return `<tr><td colspan="7" class="p-8 text-center text-slate-400 font-bold">لا توجد موديلات مطابقة للبحث.</td></tr>`;
+        function renderPricingCardsHtml(rows) {
+            if (!rows.length) {
+                return `<div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs font-bold text-slate-400">لا توجد أجهزة مطابقة للفلاتر المختارة — جرّب تغيير القدرة أو النوع.</div>`;
+            }
             return rows.map(({ b, m }) => {
                 const key = `${b.id}|${m.id}`;
-                const disc = Number(b.extraDiscountPct) || 0;
-                const netCost = Math.round(Number(m.dealerPrice) * (1 - disc / 100));
+                const cat = getModelCategory(m);
+                const c = computeModelPricing(b, m);
                 const inCmp = compareSelection.includes(key);
-                return `<tr class="hover:bg-slate-50">
-                    <td class="p-3"><div class="text-[10px] font-extrabold text-coolBlue">${esc(b.shortName)}</div><div class="font-black text-slate-900" dir="ltr">${esc(m.code)}</div></td>
-                    <td class="p-3"><div class="font-bold text-slate-800">${esc(m.desc)}</div><div class="text-[10px] text-slate-500">${esc(m.type)} • ${esc(m.cooling)} • ${esc(m.gas || '')}</div></td>
-                    <td class="p-3 font-black">${esc(m.hp)} ح</td>
-                    <td class="p-3 font-bold">${fmtMoney(m.dealerPrice)}</td>
-                    <td class="p-3 font-black text-emerald-700">${fmtMoney(netCost)}</td>
-                    <td class="p-3 font-bold text-slate-700">${m.userPrice ? fmtMoney(m.userPrice) : '-'}</td>
-                    <td class="p-3 whitespace-nowrap">
-                        <div class="flex gap-1">
-                            <button onclick="calcSelectedKey='${key}';goPricingTab('calc')" class="px-2 py-1 rounded-lg bg-sky-50 text-coolBlue font-bold text-[10px]" title="تسعير فوري">🧮</button>
-                            <button onclick="toggleCompareItem('${key}')" class="px-2 py-1 rounded-lg font-bold text-[10px] ${inCmp ? 'bg-warrantyOrange text-white' : 'bg-slate-100 text-slate-700'}" title="مقارنة">${inCmp ? '✓ مقارنة' : '+ مقارنة'}</button>
-                            <button onclick="openModelModal('${b.id}','${m.id}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px]">✏️</button>
-                            <button onclick="deleteModel('${b.id}','${m.id}')" class="px-2 py-1 rounded-lg bg-red-50 text-red-600 text-[10px]">🗑️</button>
+                const arabicTitle = getArabicModelTitle(b, m);
+                return `
+                    <div class="bg-white rounded-2xl border ${inCmp ? 'border-warrantyOrange ring-1 ring-warrantyOrange/30' : 'border-slate-200'} shadow-sm p-3.5 space-y-2.5 text-xs">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="font-black text-slate-900 text-sm leading-snug">${esc(arabicTitle)}</div>
+                                <div class="text-[11px] font-bold text-slate-600 mt-0.5">${esc(m.desc)}</div>
+                                <div class="text-[10px] font-bold text-slate-400 mt-0.5 flex flex-wrap items-center gap-2">
+                                    <span dir="ltr">كود: ${esc(m.code)}</span>
+                                    ${m.gas ? `<span>• فريون ${esc(m.gas)}</span>` : ''}
+                                </div>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap ${cat.isInverter ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-sky-50 text-coolBlue border border-sky-200'}">${esc(cat.badgeType)}</span>
                         </div>
-                    </td>
-                </tr>`;
+
+                        <!-- الأسعار بوضوح -->
+                        <div class="grid grid-cols-3 gap-1.5 text-center bg-slate-50 rounded-xl p-2 border border-slate-100">
+                            <div>
+                                <div class="text-[10px] text-slate-500 font-bold">التكلفة عليك${c.disc ? ` (-${c.disc}%)` : ''}</div>
+                                <div class="font-black text-slate-800">${fmtMoney(c.netCost)}</div>
+                                <div class="text-[9px] text-slate-400">تجاري: ${fmtMoney(c.dealer)}</div>
+                            </div>
+                            <div class="bg-emerald-50 rounded-lg py-0.5 border border-emerald-200">
+                                <div class="text-[10px] text-emerald-700 font-extrabold">سعر البيع للعميل</div>
+                                <div class="font-black text-emerald-700 text-sm">${fmtMoney(c.sellPrice)}</div>
+                                <div class="text-[9px] text-emerald-600 font-bold">مكسبك: ${fmtMoney(c.profit)}</div>
+                            </div>
+                            <div>
+                                <div class="text-[10px] text-slate-500 font-bold">سعر المستهلك</div>
+                                <div class="font-bold text-slate-700">${c.official ? fmtMoney(c.official) : '—'}</div>
+                                ${c.official ? `<div class="text-[9px] font-bold ${c.official >= c.sellPrice ? 'text-emerald-600' : 'text-red-500'}">${c.official >= c.sellPrice ? 'أقل بـ ' + fmtMoney(c.official - c.sellPrice) : 'أعلى بـ ' + fmtMoney(c.sellPrice - c.official)}</div>` : ''}
+                            </div>
+                        </div>
+
+                        <!-- أزرار سريعة -->
+                        <div class="flex flex-wrap gap-1.5 text-[11px]">
+                            <button onclick="createInvoiceFromModel('${key}', false)" class="flex-1 min-w-[110px] py-1.5 px-2.5 rounded-xl bg-coolBlue hover:bg-sky-600 text-white font-extrabold">📄 فاتورة للعميل</button>
+                            <button onclick="toggleCompareItem('${key}')" class="py-1.5 px-2.5 rounded-xl font-extrabold border ${inCmp ? 'bg-warrantyOrange text-white border-warrantyOrange' : 'bg-orange-50 text-warrantyOrange border-orange-200'}">${inCmp ? '✓ بالمقارنة' : '+ قارن'}</button>
+                            <button onclick="calcSelectedKey='${key}';goPricingTab('calc')" class="py-1.5 px-2.5 rounded-xl bg-slate-100 text-slate-700 font-extrabold" title="حاسبة مفصلة">🧮</button>
+                            <button onclick="openModelModal('${b.id}','${m.id}')" class="py-1.5 px-2 rounded-xl bg-slate-100 text-slate-700" title="تعديل">✏️</button>
+                            <button onclick="deleteModel('${b.id}','${m.id}')" class="py-1.5 px-2 rounded-xl bg-red-50 text-red-600" title="حذف">🗑️</button>
+                        </div>
+                    </div>
+                `;
             }).join('');
         }
 
         function updatePricingRowsOnly() {
-            const tbody = document.getElementById('pricing-tbody');
-            if (!tbody) return;
-            const isAll = activeBrandId === 'all';
-            const q = pricingSearch.trim().toLowerCase();
-            const rows = [];
-            state.brands.forEach(b => {
-                if (!isAll && b.id !== activeBrandId) return;
-                b.models.forEach(m => {
-                    if (pricingHP !== 'الكل' && m.hp !== pricingHP) return;
-                    if (q && !`${b.name} ${b.shortName} ${m.code} ${m.desc} ${m.type} ${m.hp} ${m.cooling}`.toLowerCase().includes(q)) return;
-                    rows.push({ b, m });
-                });
+            const wrap = document.getElementById('pricing-cards-wrap');
+            if (!wrap) return;
+            const rows = getFilteredPricingRows();
+            const lbl = document.getElementById('pricing-count-lbl');
+            if (lbl) lbl.textContent = `المعروض الآن: ${rows.length} جهاز`;
+            wrap.innerHTML = renderPricingCardsHtml(rows);
+        }
+
+        function saveCalcDefaultsFromUI() {
+            state.appDefaults = Object.assign({}, getDefaultAppDefaults(), state.appDefaults || {}, {
+                calcMarginPct: document.getElementById('calc-margin')?.value ?? '',
+                calcFixedProfit: document.getElementById('calc-fixed')?.value ?? '',
+                calcInstallCost: document.getElementById('calc-install')?.value ?? ''
             });
-            tbody.innerHTML = renderPricingRowsHtml(rows);
+            commitState('تم حفظ قيم الحاسبة الافتراضية على جهازك والسحابة ✓');
         }
 
         function renderInstantCalc() {
             const flat = getFlatModels();
             if (!flat.find(x => x.key === calcSelectedKey) && flat.length) calcSelectedKey = flat[0].key;
-            const opts = flat.map(x => `<option value="${x.key}" ${x.key === calcSelectedKey ? 'selected' : ''}>[${esc(x.brand.shortName)}] ${esc(x.model.code)} — ${esc(x.model.hp)} ح (${fmtMoney(x.model.dealerPrice)})</option>`).join('');
+            const opts = flat.map(x => `<option value="${x.key}" ${x.key === calcSelectedKey ? 'selected' : ''}>${esc(getArabicModelTitle(x.brand, x.model))} — (${esc(x.model.code)})</option>`).join('');
+            const ad = Object.assign({}, getDefaultAppDefaults(), state.appDefaults || {});
 
             setTimeout(updateInstantCalc, 0);
             return `
                 <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4">
-                    <h2 class="text-base font-black text-slate-900">🧮 حاسبة الخصم والمكسب الفورية</h2>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <h2 class="text-base font-black text-slate-900">🧮 حاسبة الخصم والمكسب الفورية</h2>
+                        <button onclick="saveCalcDefaultsFromUI()" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-extrabold">💾 حفظ كقيم افتراضية لي</button>
+                    </div>
                     <div class="grid md:grid-cols-2 gap-3 text-xs">
                         <div class="md:col-span-2">
-                            <label class="font-bold text-slate-700 block mb-1">اختر الموديل</label>
+                            <label class="font-bold text-slate-700 block mb-1">اختر الجهاز</label>
                             <select id="calc-model" onchange="setCalcSelectedKey(this.value)" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold">${opts}</select>
                         </div>
-                        <div><label class="font-bold block mb-1">خصم إضافي على التجاري (%)</label><input id="calc-disc" type="number" step="0.5" value="" placeholder="تلقائي من الماركة" oninput="updateInstantCalc()" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
-                        <div><label class="font-bold block mb-1">نسبة مكسبك (%)</label><input id="calc-margin" type="number" step="0.5" value="5" oninput="updateInstantCalc()" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
-                        <div><label class="font-bold block mb-1">أو مكسب ثابت إضافي (ج.م)</label><input id="calc-fixed" type="number" value="0" oninput="updateInstantCalc()" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
-                        <div><label class="font-bold block mb-1">تركيب وحامل ونحاس إضافي (ج.م)</label><input id="calc-install" type="number" value="1200" oninput="updateInstantCalc()" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                        <div><label class="font-bold block mb-1">خصم التاجر على التجاري (%)</label><input id="calc-disc" type="number" step="0.5" value="" placeholder="تلقائي من الماركة" oninput="updateInstantCalc()" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                        <div><label class="font-bold block mb-1">نسبة مكسبك (%)</label><input id="calc-margin" type="number" step="0.5" value="${esc(ad.calcMarginPct)}" placeholder="اكتب النسبة (مثلاً 5)" oninput="updateInstantCalc()" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                        <div><label class="font-bold block mb-1">أو مكسب ثابت إضافي (ج.م)</label><input id="calc-fixed" type="number" value="${esc(ad.calcFixedProfit)}" placeholder="0" oninput="updateInstantCalc()" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                        <div><label class="font-bold block mb-1">تركيب وحامل ونحاس إضافي (ج.م)</label><input id="calc-install" type="number" value="${esc(ad.calcInstallCost)}" placeholder="اكتب تكلفة التركيب" oninput="updateInstantCalc()" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                     </div>
                     <div id="calc-result-box" class="rounded-2xl bg-slateDark text-white p-4 space-y-2 text-xs"></div>
                 </div>
@@ -2019,7 +2269,7 @@ service cloud.firestore {
             const box = document.getElementById('calc-result-box');
             if (!box) return;
             const item = getFlatModels().find(x => x.key === calcSelectedKey);
-            if (!item) { box.innerHTML = 'اختر موديلاً أولاً.'; return; }
+            if (!item) { box.innerHTML = 'اختر جهازاً أولاً.'; return; }
             const discInput = document.getElementById('calc-disc')?.value;
             const disc = discInput === '' || discInput === undefined ? (Number(item.brand.extraDiscountPct) || 0) : Number(discInput);
             const marginPct = Number(document.getElementById('calc-margin')?.value) || 0;
@@ -2033,27 +2283,31 @@ service cloud.firestore {
             const grandTotal = unitSell + install;
             const official = Number(item.model.userPrice) || 0;
             const diff = official ? official - unitSell : 0;
+            const arabicName = getArabicModelTitle(item.brand, item.model);
 
             const waMsg = [
                 `عرض سعر من *${state.business.name}* ❄️`,
-                `• الموديل: ${item.brand.shortName} — ${item.model.code}`,
-                `• المواصفات: ${item.model.desc}`,
+                `• الجهاز: ${arabicName}`,
+                `• الموديل: ${item.model.desc} (${item.model.code})`,
                 `• سعر الجهاز: ${fmtMoney(unitSell)}`,
                 install > 0 ? `• شامل التوريد والتركيب والحامل: ${fmtMoney(grandTotal)}` : '',
                 `📞 للحجز والاستفسار: ${state.business.phones}`
-            ].filter(Boolean).join('\n');
+            ].filter(Boolean).join('
+');
 
             box.innerHTML = `
+                <div class="text-center pb-1 border-b border-slate-700 font-black text-sky-300">${esc(arabicName)}</div>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-                    <div class="bg-slate-800 p-2.5 rounded-xl"><div class="text-[10px] text-slate-400">التكلفة عليك</div><div class="text-sm font-black text-emerald-400">${fmtMoney(cost)}</div></div>
+                    <div class="bg-slate-800 p-2.5 rounded-xl"><div class="text-[10px] text-slate-400">التكلفة عليك (-${disc}%)</div><div class="text-sm font-black text-emerald-400">${fmtMoney(cost)}</div></div>
                     <div class="bg-slate-800 p-2.5 rounded-xl"><div class="text-[10px] text-slate-400">صافي مكسبك</div><div class="text-sm font-black text-sky-400">${fmtMoney(profit)}</div></div>
                     <div class="bg-slate-800 p-2.5 rounded-xl"><div class="text-[10px] text-slate-400">سعر بيع الجهاز</div><div class="text-sm font-black text-white">${fmtMoney(unitSell)}</div></div>
                     <div class="bg-orange-500/20 border border-orange-400/50 p-2.5 rounded-xl"><div class="text-[10px] text-orange-300">شامل التركيب</div><div class="text-sm font-black text-orange-300">${fmtMoney(grandTotal)}</div></div>
                 </div>
                 ${official ? `<div class="text-center text-[11px] font-bold pt-1 ${diff >= 0 ? 'text-emerald-300' : 'text-red-300'}">${diff >= 0 ? `✓ سعرك أقل من سعر المستهلك الرسمي (${fmtMoney(official)}) بـ ${fmtMoney(diff)}` : `⚠️ سعرك أعلى من سعر المستهلك الرسمي (${fmtMoney(official)}) بـ ${fmtMoney(Math.abs(diff))}`}</div>` : ''}
-                <div class="flex gap-2 pt-2">
-                    <button onclick="copyText(${JSON.stringify(waMsg)})" class="flex-1 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 font-extrabold">📋 نسخ العرض</button>
-                    <button onclick="openWA('', ${JSON.stringify(waMsg)})" class="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-extrabold">📲 إرسال للعميل واتساب</button>
+                <div class="grid sm:grid-cols-3 gap-2 pt-2">
+                    <button onclick="createInvoiceFromModel('${item.key}', ${install > 0}, ${unitSell}, ${install})" class="py-2.5 rounded-xl bg-coolBlue hover:bg-sky-500 font-extrabold">📄 إصدار فاتورة بهذا السعر</button>
+                    <button onclick="copyText(${JSON.stringify(waMsg)})" class="py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 font-extrabold">📋 نسخ العرض</button>
+                    <button onclick="openWA('', ${JSON.stringify(waMsg)})" class="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-extrabold">📲 إرسال واتساب</button>
                 </div>
             `;
         }
@@ -2062,7 +2316,7 @@ service cloud.firestore {
             if (compareSelection.includes(key)) {
                 compareSelection = compareSelection.filter(x => x !== key);
             } else {
-                if (compareSelection.length >= 3) { showToast('يمكنك مقارنة 3 اختيارات كحد أقصى للعميل'); return; }
+                if (compareSelection.length >= 4) { showToast('يمكنك مقارنة 4 أجهزة كحد أقصى في المرة الواحدة'); return; }
                 compareSelection.push(key);
             }
             renderAll();
@@ -2071,37 +2325,61 @@ service cloud.firestore {
         function renderCompareView() {
             const flat = getFlatModels();
             const chosen = compareSelection.map(k => flat.find(x => x.key === k)).filter(Boolean);
-            const waText = chosen.length ? [
-                `❄️ *ترشيحات ${state.business.name} لحضرتك:*`,
+            const priced = chosen.map(it => ({ it, c: computeModelPricing(it.brand, it.model), arabic: getArabicModelTitle(it.brand, it.model) }));
+            const minSell = priced.length ? Math.min(...priced.map(x => x.c.sellPrice)) : 0;
+
+            const waText = priced.length ? [
+                `❄️ *مقارنة ترشيحات ${state.business.name} لحضرتك:*`,
                 `────────────────────`,
-                ...chosen.map((it, i) => `${i + 1}) *${it.brand.shortName} — ${it.model.code}*\n   ${it.model.desc}\n   السعر الاسترشادي: ${fmtMoney(it.model.userPrice || Math.round(it.model.dealerPrice * 1.07))}`),
+                ...priced.map((x, i) => {
+                    const diffTxt = x.c.sellPrice > minSell ? ` (فرق +${fmtMoney(x.c.sellPrice - minSell)})` : ' (الأقل سعراً)';
+                    return `${i + 1}) *${x.arabic}*
+   ${x.it.model.desc}
+   السعر: *${fmtMoney(x.c.sellPrice)}*${priced.length > 1 ? diffTxt : ''}`;
+                }),
                 `────────────────────`,
                 `📞 للتنفيذ أو الاستشارة: ${state.business.phones}`
-            ].join('\n') : '';
+            ].join('
+') : '';
 
             return `
-                <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4">
-                    <div class="flex items-center justify-between">
-                        <h2 class="text-base font-black text-slate-900">⚖️ مقارنة سريعة (3 اختيارات للعميل)</h2>
-                        ${chosen.length ? `<button onclick="compareSelection=[];renderAll()" class="text-xs font-bold text-red-600">تفريغ الكل</button>` : ''}
+                <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 class="text-base font-black text-slate-900">⚖️ مقارنة فورية للأجهزة (حتى 4 اختيارات)</h2>
+                            <p class="text-[11px] text-slate-500 font-semibold">بتحسب الفرق أوتوماتيك بين الأجهزة (مثلاً كاريير وميديا، أو إنفرتر وعادي) بسعر البيع للعميل.</p>
+                        </div>
+                        ${priced.length ? `<button onclick="compareSelection=[];renderAll()" class="text-xs font-extrabold text-red-600">تفريغ الكل</button>` : ''}
                     </div>
-                    ${chosen.length ? `
-                        <div class="grid md:grid-cols-3 gap-3">
-                            ${chosen.map(it => `
-                                <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2 text-xs">
-                                    <div class="flex items-center justify-between"><span class="text-coolBlue font-extrabold">${esc(it.brand.shortName)}</span><button onclick="toggleCompareItem('${it.key}')" class="text-red-500 font-black">×</button></div>
-                                    <div class="font-black text-slate-900 text-sm" dir="ltr">${esc(it.model.code)}</div>
-                                    <div class="text-slate-600 font-bold">${esc(it.model.desc)}</div>
-                                    <div class="pt-2 border-t border-slate-200 flex justify-between"><span class="text-slate-500">التجاري:</span><span class="font-bold">${fmtMoney(it.model.dealerPrice)}</span></div>
-                                    <div class="flex justify-between"><span class="text-slate-500">المستهلك:</span><span class="font-black text-emerald-700">${fmtMoney(it.model.userPrice || it.model.dealerPrice)}</span></div>
-                                </div>
-                            `).join('')}
+                    ${priced.length ? `
+                        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                            ${priced.map(x => {
+                                const diff = x.c.sellPrice - minSell;
+                                return `
+                                    <div class="p-3.5 rounded-2xl border ${diff === 0 && priced.length > 1 ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-slate-50'} space-y-2 text-xs flex flex-col justify-between">
+                                        <div class="space-y-1.5">
+                                            <div class="flex items-start justify-between gap-1">
+                                                <span class="font-black text-slate-900 leading-snug">${esc(x.arabic)}</span>
+                                                <button onclick="toggleCompareItem('${x.it.key}')" class="text-red-500 font-black shrink-0">×</button>
+                                            </div>
+                                            <div class="text-[11px] text-slate-600 font-bold">${esc(x.it.model.desc)}</div>
+                                            <div class="text-[10px] text-slate-400" dir="ltr">${esc(x.it.model.code)}</div>
+                                        </div>
+                                        <div class="space-y-1.5 pt-2 border-t border-slate-200">
+                                            <div class="flex justify-between"><span class="text-slate-500">التكلفة عليك:</span><span class="font-bold">${fmtMoney(x.c.netCost)}</span></div>
+                                            <div class="flex justify-between items-center"><span class="text-slate-700 font-extrabold">سعر للعميل:</span><span class="font-black text-emerald-700 text-sm">${fmtMoney(x.c.sellPrice)}</span></div>
+                                            ${priced.length > 1 ? `<div class="text-center py-1 rounded-lg text-[10px] font-black ${diff === 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-orange-100 text-orange-800'}">${diff === 0 ? '✓ الأقل سعراً في المقارنة' : `فرق +${fmtMoney(diff)} عن الأرخص`}</div>` : ''}
+                                            <button onclick="createInvoiceFromModel('${x.it.key}', false)" class="w-full py-1.5 rounded-xl bg-coolBlue text-white font-extrabold text-[11px]">📄 فاتورة بهذا الجهاز</button>
+                                        </div>
+                                    </div>
+                                `;
+                            }).join('')}
                         </div>
                         <div class="flex gap-2">
-                            <button onclick="copyText(${JSON.stringify(waText)})" class="flex-1 py-2.5 rounded-xl bg-slateDark text-white text-xs font-extrabold">📋 نسخ المقارنة</button>
-                            <button onclick="openWA('', ${JSON.stringify(waText)})" class="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">📲 إرسال المقارنة على واتساب</button>
+                            <button onclick="copyText(${JSON.stringify(waText)})" class="flex-1 py-2.5 rounded-xl bg-slateDark text-white text-xs font-extrabold">📋 نسخ المقارنة للعميل</button>
+                            <button onclick="openWA('', ${JSON.stringify(waText)})" class="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">📲 إرسال المقارنة واتساب</button>
                         </div>
-                    ` : `<div class="p-8 text-center text-xs font-bold text-slate-400">اضغط زر "+ مقارنة" بجانب أي 3 موديلات في تبويب الليستات لتجهيز عرض سعر أنيق للعميل.</div>`}
+                    ` : `<div class="p-8 text-center text-xs font-bold text-slate-400">اضغط زرار "+ قارن" بجانب أي أجهزة في تبويب «البحث والأسعار» (مثلاً كاريير وميديا، أو إنفرتر وعادي) وهتظهرلك هنا المقارنة والفرق بينهم فوراً.</div>`}
                 </div>
             `;
         }
@@ -2137,13 +2415,32 @@ service cloud.firestore {
             box.innerHTML = `<div class="text-xs font-bold text-slate-600">الحمل الحراري التقريبي: ${Math.round(btu).toLocaleString('en-US')} BTU/h</div><div class="text-2xl font-black text-coolBlue mt-1">القدرة المناسبة: ${rec}</div>`;
         }
 
+        function getCopperPricing() {
+            const def = getDefaultCopperPricing();
+            const cur = state.copperPricing || {};
+            return {
+                prices: Object.assign({}, def.prices, cur.prices || {}),
+                laborPerRoom: cur.laborPerRoom !== undefined && cur.laborPerRoom !== '' ? Math.max(0, Number(cur.laborPerRoom) || 0) : 0,
+                laborRaw: cur.laborPerRoom !== undefined && cur.laborPerRoom !== '' ? cur.laborPerRoom : '',
+                note: typeof cur.note === 'string' ? cur.note : ''
+            };
+        }
         function updateCopperRoom(idx, field, val, rerender) {
             if (!copperRooms[idx]) return;
-            copperRooms[idx][field] = field === 'meters' ? (Number(val) || 0) : val;
+            if (field === 'meters') {
+                copperRooms[idx].meters = Math.max(0, Number(val) || 0);
+            } else if (field === 'customPrice') {
+                copperRooms[idx].customPrice = val === '' ? null : Math.max(0, Number(val) || 0);
+            } else if (field === 'hp') {
+                copperRooms[idx].hp = val;
+                copperRooms[idx].customPrice = null; // تحديث السعر تلقائياً لسعر القدرة الجديدة
+            } else {
+                copperRooms[idx][field] = val;
+            }
             if (rerender) renderAll();
         }
         function addCopperRoom() {
-            copperRooms.push({ name: 'غرفة جديدة', hp: '1.5', meters: 5 });
+            copperRooms.push({ name: '', hp: '1.5', meters: '', customPrice: null });
             renderAll();
         }
         function removeCopperRoom(idx) {
@@ -2151,43 +2448,122 @@ service cloud.firestore {
             renderAll();
         }
         function pipeSizeForHP(hp) {
-            if (hp === '1.5') return { size: '1/4 + 1/2', price: 420 };
-            if (hp === '2.25') return { size: '1/4 + 5/8', price: 500 };
-            if (hp === '3') return { size: '3/8 + 5/8', price: 580 };
-            return { size: '3/8 + 3/4', price: 720 };
+            const cp = getCopperPricing();
+            const key = String(hp || '1.5');
+            const sizes = {
+                '1.5': '1/4 + 1/2',
+                '2.25': '1/4 + 5/8',
+                '3': '3/8 + 5/8',
+                '4': '3/8 + 3/4',
+                '5': '3/8 + 3/4'
+            };
+            const rawPrice = cp.prices[key];
+            const price = rawPrice !== undefined && rawPrice !== '' ? Math.max(0, Number(rawPrice) || 0) : 0;
+            return { size: sizes[key] || '3/8 + 3/4', price };
+        }
+        function getRoomEffectivePrice(r) {
+            if (r && r.customPrice !== null && r.customPrice !== undefined && r.customPrice !== '') {
+                return Math.max(0, Number(r.customPrice) || 0);
+            }
+            return pipeSizeForHP(r?.hp).price;
+        }
+        function openCopperPricingModal() {
+            const cp = getCopperPricing();
+            openModal('⚙️ تعديل أسعار النحاس والمصنعية الخاصة بك', `
+                <div class="space-y-3 text-xs">
+                    <p class="text-[11px] text-slate-600 font-semibold leading-relaxed">حدّد سعر المتر لكل قدرة والمصنعية حسب خاماتك — بتتحفظ تلقائياً على جهازك والسحابة وتتطبق على كل المقايسات الجديدة.</p>
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <div><label class="font-bold block mb-1">1.5 حصان (1/4 + 1/2)</label><input id="cp-15" type="number" min="0" value="${cp.prices['1.5']}" class="w-full p-2.5 rounded-xl border border-slate-300 font-black text-center"></div>
+                        <div><label class="font-bold block mb-1">2.25 حصان (1/4 + 5/8)</label><input id="cp-225" type="number" min="0" value="${cp.prices['2.25']}" class="w-full p-2.5 rounded-xl border border-slate-300 font-black text-center"></div>
+                        <div><label class="font-bold block mb-1">3 حصان (3/8 + 5/8)</label><input id="cp-3" type="number" min="0" value="${cp.prices['3']}" class="w-full p-2.5 rounded-xl border border-slate-300 font-black text-center"></div>
+                        <div><label class="font-bold block mb-1">4 حصان (3/8 + 3/4)</label><input id="cp-4" type="number" min="0" value="${cp.prices['4']}" class="w-full p-2.5 rounded-xl border border-slate-300 font-black text-center"></div>
+                        <div><label class="font-bold block mb-1">5 حصان (3/8 + 3/4)</label><input id="cp-5" type="number" min="0" value="${cp.prices['5']}" class="w-full p-2.5 rounded-xl border border-slate-300 font-black text-center"></div>
+                        <div><label class="font-bold block mb-1">مصنعية ونيتروجين / غرفة</label><input id="cp-labor" type="number" min="0" value="${esc(cp.laborRaw)}" placeholder="0 لو شاملة المتر" class="w-full p-2.5 rounded-xl border border-slate-300 font-black text-center"></div>
+                    </div>
+                    <p class="text-[10px] text-slate-500 font-bold">💡 لو سعرك للمتر شامل المصنعية والنيتروجين، اكتب <b>0</b> في خانة المصنعية.</p>
+                    <div>
+                        <label class="font-bold block mb-1">مواصفات الخامات في المقايسة</label>
+                        <textarea id="cp-note" rows="2" placeholder="مثال: نحاس جنوب أفريقي + عزل فوم أسود 9 مم + عزل أبيض طبقتين + كابل 7×1 واختبار نيتروجين" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold">${esc(cp.note)}</textarea>
+                    </div>
+                    <button onclick="saveCopperPricing()" class="w-full py-2.5 rounded-xl bg-coolBlue hover:bg-sky-600 text-white font-extrabold text-sm">حفظ أسعاري الآن ✓</button>
+                </div>
+            `, 'max-w-md');
+        }
+        function saveCopperPricing() {
+            state.copperPricing = {
+                prices: {
+                    '1.5': Math.max(0, Number(document.getElementById('cp-15')?.value) || 0),
+                    '2.25': Math.max(0, Number(document.getElementById('cp-225')?.value) || 0),
+                    '3': Math.max(0, Number(document.getElementById('cp-3')?.value) || 0),
+                    '4': Math.max(0, Number(document.getElementById('cp-4')?.value) || 0),
+                    '5': Math.max(0, Number(document.getElementById('cp-5')?.value) || 0)
+                },
+                laborPerRoom: Math.max(0, Number(document.getElementById('cp-labor')?.value) || 0),
+                note: (document.getElementById('cp-note')?.value || '').trim()
+            };
+            // نحدّث الغرف المفتوحة حالياً عشان تاخد الأسعار الجديدة فوراً
+            copperRooms.forEach(r => { r.customPrice = null; });
+            closeModal();
+            commitState('تم حفظ أسعار النحاس والمصنعية الخاصة بك ✓');
         }
 
         function renderCopperCalc() {
+            const cp = getCopperPricing();
             let totalMeters = 0, totalPrice = 0;
             const rowsHtml = copperRooms.map((r, i) => {
                 const spec = pipeSizeForHP(r.hp);
-                const cost = (Number(r.meters) || 0) * spec.price;
+                const unitPrice = getRoomEffectivePrice(r);
+                const cost = (Number(r.meters) || 0) * unitPrice;
                 totalMeters += Number(r.meters) || 0;
                 totalPrice += cost;
                 return `
-                    <div class="grid grid-cols-12 gap-2 items-center bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs">
-                        <input value="${esc(r.name)}" onchange="updateCopperRoom(${i}, 'name', this.value, false)" class="col-span-4 p-1.5 rounded-lg border border-slate-200 bg-white font-bold">
-                        <select onchange="updateCopperRoom(${i}, 'hp', this.value, true)" class="col-span-2 p-1.5 rounded-lg border border-slate-200 bg-white font-bold">
-                            ${['1.5', '2.25', '3', '4', '5'].map(h => `<option ${r.hp === h ? 'selected' : ''}>${h}</option>`).join('')}
-                        </select>
-                        <input type="number" value="${r.meters}" onchange="updateCopperRoom(${i}, 'meters', this.value, true)" class="col-span-2 p-1.5 rounded-lg border border-slate-200 bg-white font-bold text-center">
-                        <div class="col-span-3 text-[11px] font-bold text-coolBlue">${spec.size}<br><span class="text-slate-600">${fmtMoney(cost)}</span></div>
-                        <button onclick="removeCopperRoom(${i})" class="col-span-1 text-red-500 font-black">×</button>
+                    <div class="bg-slate-50 p-3 rounded-2xl border border-slate-200 text-xs space-y-2.5">
+                        <div class="flex items-center gap-2">
+                            <input value="${esc(r.name)}" onchange="updateCopperRoom(${i}, 'name', this.value, false)" placeholder="اسم الغرفة" class="flex-1 p-2 rounded-xl border border-slate-200 bg-white font-extrabold text-slate-900">
+                            <button onclick="removeCopperRoom(${i})" class="w-8 h-8 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 font-black shrink-0" title="حذف الغرفة">×</button>
+                        </div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <div>
+                                <label class="text-[10px] font-bold text-slate-500 block mb-1">القدرة</label>
+                                <select onchange="updateCopperRoom(${i}, 'hp', this.value, true)" class="w-full p-2 rounded-xl border border-slate-200 bg-white font-extrabold text-center">
+                                    ${['1.5', '2.25', '3', '4', '5'].map(h => `<option value="${h}" ${String(r.hp) === h ? 'selected' : ''}>${h} حصان</option>`).join('')}
+                                </select>
+                            </div>
+                            <div>
+                                <label class="text-[10px] font-bold text-slate-500 block mb-1">الأمتار (م)</label>
+                                <input type="number" step="0.5" min="0" value="${r.meters}" onchange="updateCopperRoom(${i}, 'meters', this.value, true)" class="w-full p-2 rounded-xl border border-slate-200 bg-white font-extrabold text-center">
+                            </div>
+                            <div>
+                                <label class="text-[10px] font-bold text-slate-500 block mb-1">سعر المتر (ج.م)</label>
+                                <input type="number" min="0" value="${unitPrice}" onchange="updateCopperRoom(${i}, 'customPrice', this.value, true)" class="w-full p-2 rounded-xl border border-sky-200 bg-white font-black text-center text-coolBlue">
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-between pt-1.5 border-t border-slate-200/80 text-[11px]">
+                            <span class="font-bold text-slate-500">المقاس: <span class="text-slate-800 font-extrabold" dir="ltr">${spec.size}</span></span>
+                            <span class="font-black text-slate-900">إجمالي الغرفة: <span class="text-coolBlue">${fmtMoney(cost)}</span></span>
+                        </div>
                     </div>
                 `;
             }).join('');
-            const laborAndN2 = copperRooms.length * 450;
+            const laborAndN2 = copperRooms.length * cp.laborPerRoom;
             const grandTotal = totalPrice + laborAndN2;
 
             return `
-                <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4">
-                    <div class="flex items-center justify-between gap-2">
+                <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
                         <h2 class="text-base font-black text-slate-900">🧱 حاسبة تأسيس النحاس لشقة كاملة</h2>
-                        <button onclick="addCopperRoom()" class="px-3 py-1.5 rounded-xl bg-coolBlue text-white text-xs font-extrabold">+ إضافة غرفة</button>
+                        <div class="flex flex-wrap gap-1.5">
+                            <button onclick="openCopperPricingModal()" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-extrabold">⚙️ تعديل أسعارك</button>
+                            <button onclick="addCopperRoom()" class="px-3 py-1.5 rounded-xl bg-coolBlue hover:bg-sky-600 text-white text-xs font-extrabold">+ إضافة غرفة</button>
+                        </div>
                     </div>
-                    <div class="space-y-2">${rowsHtml}</div>
+                    <div class="bg-sky-50/70 border border-sky-100 rounded-xl px-3 py-2 text-[11px] font-bold text-slate-700 flex flex-wrap items-center justify-between gap-2">
+                        <span>المصنعية والنيتروجين: <b class="text-slate-900">${cp.laborPerRoom > 0 ? fmtMoney(cp.laborPerRoom) + ' / غرفة' : 'شاملة سعر المتر (0 ج.م)'}</b></span>
+                        <button onclick="openCopperPricingModal()" class="text-coolBlue font-extrabold hover:underline">تغيير الأسعار الافتراضية ←</button>
+                    </div>
+                    <div class="space-y-2.5">${rowsHtml || '<div class="p-6 text-center text-xs font-bold text-slate-400">اضغط "+ إضافة غرفة" للبدء في حساب التأسيس.</div>'}</div>
                     <div class="rounded-2xl bg-slateDark text-white p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-                        <div>إجمالي الأمتار: <span class="font-black text-sky-400">${totalMeters} م</span> • مصنعية واختبار نيتروجين: <span class="font-black">${fmtMoney(laborAndN2)}</span></div>
+                        <div>إجمالي الأمتار: <span class="font-black text-sky-400">${totalMeters} م</span>${cp.laborPerRoom > 0 ? ` • مصنعية واختبار نيتروجين: <span class="font-black">${fmtMoney(laborAndN2)}</span>` : ''}</div>
                         <div class="text-base font-black text-orange-400">الإجمالي: ${fmtMoney(grandTotal)}</div>
                     </div>
                     <div class="flex gap-2">
@@ -2199,24 +2575,37 @@ service cloud.firestore {
         }
 
         function copperToQuote() {
+            const cp = getCopperPricing();
             tempInvItems = copperRooms.map(r => {
                 const sp = pipeSizeForHP(r.hp);
-                return { desc: `تأسيس مواسير نحاس ${r.name} (${r.hp} ح - مقاس ${sp.size})`, qty: Number(r.meters) || 0, price: sp.price };
+                const unitPrice = getRoomEffectivePrice(r);
+                return { desc: `تأسيس مواسير نحاس ${r.name} (${r.hp} ح - مقاس ${sp.size})`, qty: Number(r.meters) || 0, price: unitPrice };
             });
-            tempInvItems.push({ desc: 'مصنعية التأسيس واختبار الضغط بالنيتروجين', qty: copperRooms.length, price: 450 });
-            openInvoiceModal('', { kind: 'مقايسة', notes: 'شامل العزل الأرمفلكس واللف بالتيب واختبار النيتروجين.' });
+            if (cp.laborPerRoom > 0 && copperRooms.length > 0) {
+                tempInvItems.push({ desc: 'مصنعية التأسيس واختبار الضغط بالنيتروجين', qty: copperRooms.length, price: cp.laborPerRoom });
+            }
+            openInvoiceModal('', { kind: 'مقايسة', notes: cp.note });
         }
 
         function sendCopperWA() {
+            const cp = getCopperPricing();
             let total = 0;
             const lines = copperRooms.map(r => {
                 const sp = pipeSizeForHP(r.hp);
-                const c = (Number(r.meters) || 0) * sp.price;
+                const unitPrice = getRoomEffectivePrice(r);
+                const c = (Number(r.meters) || 0) * unitPrice;
                 total += c;
-                return `• ${r.name} (${r.hp} ح / ${sp.size}): ${r.meters}م × ${sp.price} = ${fmtMoney(c)}`;
+                return `• ${r.name} (${r.hp} ح / ${sp.size}): ${r.meters}م × ${unitPrice} = ${fmtMoney(c)}`;
             });
-            const labor = copperRooms.length * 450;
-            const msg = [`🧱 *مقايسة تأسيس مواسير نحاس — ${state.business.name}*`, ...lines, `• مصنعية واختبار نيتروجين: ${fmtMoney(labor)}`, `*الإجمالي: ${fmtMoney(total + labor)}*`, `📞 ${state.business.phones}`].join('\n');
+            const labor = copperRooms.length * cp.laborPerRoom;
+            const msg = [
+                `🧱 *مقايسة تأسيس مواسير نحاس — ${state.business.name}*`,
+                ...lines,
+                labor > 0 ? `• مصنعية واختبار نيتروجين: ${fmtMoney(labor)}` : '',
+                `*الإجمالي: ${fmtMoney(total + labor)}*`,
+                cp.note ? `📝 ${cp.note}` : '',
+                `📞 ${state.business.phones}`
+            ].filter(Boolean).join('\n');
             openWA('', msg);
         }
 
@@ -2510,13 +2899,13 @@ service cloud.firestore {
                         <div><label class="font-bold block mb-1">اسم العميل *</label><input id="iv-cname" value="${esc(cName)}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                         <div><label class="font-bold block mb-1">تليفون العميل</label><input id="iv-cphone" dir="ltr" value="${esc(cPhone)}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                         <div><label class="font-bold block mb-1">المدفوع (ج.م)</label><input id="iv-paid" type="number" value="${iv?.paid ?? 0}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
-                        <div><label class="font-bold block mb-1">مدة الضمان (شهور)</label><input id="iv-war" type="number" value="${iv?.warrantyMonths ?? 3}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                        <div><label class="font-bold block mb-1">مدة الضمان (شهور)</label><input id="iv-war" type="number" value="${iv?.warrantyMonths ?? (state.appDefaults?.defaultWarrantyMonths ?? '')}" placeholder="0" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                     </div>
                     <div class="space-y-2">
                         <div class="flex items-center justify-between"><span class="font-extrabold">بنود الفاتورة</span><button type="button" onclick="addInvItemRow()" class="text-coolBlue font-extrabold">+ بند جديد</button></div>
                         <div id="iv-items-container" class="space-y-1.5"></div>
                     </div>
-                    <div><label class="font-bold block mb-1">ملاحظات / شروط الضمان</label><textarea id="iv-notes" rows="2" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold">${esc(iv?.notes || preset.notes || '')}</textarea></div>
+                    <div><label class="font-bold block mb-1">ملاحظات / شروط الضمان</label><textarea id="iv-notes" rows="2" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold">${esc(iv?.notes || preset.notes || state.appDefaults?.defaultInvoiceNotes || '')}</textarea></div>
                     <button onclick="saveInvoice('${iv?.id || ''}')" class="w-full py-2.5 rounded-xl bg-coolBlue text-white font-extrabold text-sm">حفظ المستند ✓</button>
                 </div>
             `);
@@ -2722,7 +3111,7 @@ service cloud.firestore {
                 <div class="space-y-3 text-xs">
                     <div><label class="font-bold block mb-1">الاسم *</label><input id="nt-name" value="${esc(t?.name || '')}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                     <div><label class="font-bold block mb-1">الموبايل</label><input id="nt-phone" type="tel" dir="ltr" value="${esc(t?.phone || '')}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
-                    <div><label class="font-bold block mb-1">اليومية الأساسية (ج.م)</label><input id="nt-wage" type="number" value="${t?.dailyWage ?? 300}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                    <div><label class="font-bold block mb-1">اليومية الأساسية (ج.م)</label><input id="nt-wage" type="number" value="${t?.dailyWage ?? ''}" placeholder="اكتب اليومية" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                     <button onclick="saveTech('${t?.id || ''}')" class="w-full py-2.5 rounded-xl bg-coolBlue text-white font-extrabold text-sm">حفظ البيانات ✓</button>
                 </div>
             `, 'max-w-sm');
@@ -2878,8 +3267,8 @@ service cloud.firestore {
                 <div class="grid grid-cols-2 gap-3 text-xs">
                     <div class="col-span-2"><label class="font-bold block mb-1">اسم الصنف *</label><input id="st-name" value="${esc(it?.name || '')}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                     <div><label class="font-bold block mb-1">الوحدة</label><input id="st-unit" value="${esc(it?.unit || 'قطعة')}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
-                    <div><label class="font-bold block mb-1">الكمية الحالية</label><input id="st-qty" type="number" value="${it?.qty ?? 5}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
-                    <div><label class="font-bold block mb-1">حد التنبيه الأدنى</label><input id="st-min" type="number" value="${it?.minQty ?? 3}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                    <div><label class="font-bold block mb-1">الكمية الحالية</label><input id="st-qty" type="number" value="${it?.qty ?? ''}" placeholder="0" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                    <div><label class="font-bold block mb-1">حد التنبيه الأدنى</label><input id="st-min" type="number" value="${it?.minQty ?? ''}" placeholder="0" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                     <div><label class="font-bold block mb-1">التكلفة (ج.م)</label><input id="st-cost" type="number" value="${it?.cost ?? 0}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                     <div class="col-span-2"><label class="font-bold block mb-1">سعر البيع للعميل (ج.م)</label><input id="st-price" type="number" value="${it?.price ?? 0}" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
                     <button onclick="saveStockItem('${it?.id || ''}')" class="col-span-2 py-2.5 rounded-xl bg-coolBlue text-white font-extrabold text-sm">حفظ الصنف ✓</button>
@@ -3267,6 +3656,23 @@ service cloud.firestore {
                     </div>
 
                     <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-3 text-xs">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h2 class="font-black text-sm text-slate-900">🎛️ أسعارك وقيمك الافتراضية (بدون أي أرقام مفروضة)</h2>
+                                <p class="text-[11px] text-slate-500 font-semibold">عدّلها براحتك وبتتحفظ على السحابة لكل أجهزتك.</p>
+                            </div>
+                            <button onclick="openCopperPricingModal()" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-extrabold">🧱 أسعار النحاس والمصنعية</button>
+                        </div>
+                        <div class="grid sm:grid-cols-3 gap-3">
+                            <div><label class="font-bold block mb-1">نسبة مكسب التكييف (%)</label><input id="st-def-margin" type="number" step="0.5" value="${esc(state.appDefaults?.calcMarginPct ?? '')}" placeholder="فارغ" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                            <div><label class="font-bold block mb-1">تركيب وحامل افتراضي (ج.م)</label><input id="st-def-install" type="number" value="${esc(state.appDefaults?.calcInstallCost ?? '')}" placeholder="فارغ" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                            <div><label class="font-bold block mb-1">ضمان الفواتير الافتراضي (شهور)</label><input id="st-def-war" type="number" value="${esc(state.appDefaults?.defaultWarrantyMonths ?? '')}" placeholder="فارغ" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                            <div class="sm:col-span-3"><label class="font-bold block mb-1">ملاحظة / شروط افتراضية للفواتير</label><input id="st-def-invnote" value="${esc(state.appDefaults?.defaultInvoiceNotes ?? '')}" placeholder="تظهر تلقائياً في كل فاتورة جديدة (اختياري)" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold"></div>
+                        </div>
+                        <button onclick="saveAppDefaults()" class="px-5 py-2.5 rounded-xl bg-slateDark text-white font-extrabold">حفظ قيمي الافتراضية ✓</button>
+                    </div>
+
+                    <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-3 text-xs">
                         <h2 class="font-black text-sm text-slate-900">💾 النسخ الاحتياطي (JSON)</h2>
                         <p class="text-slate-600 font-semibold">احتفظ بنسخة أسبوعياً على واتساب أو جوجل درايف لضمان عدم ضياع بياناتك أبداً.</p>
                         <div class="flex flex-wrap gap-2">
@@ -3299,6 +3705,15 @@ service cloud.firestore {
             saveLocalSecrets(Object.assign({}, loadLocalSecrets(), { geminiApiKey: state.geminiApiKey }));
             commitState('تم حفظ الإعدادات بنجاح ✓');
         }
+        function saveAppDefaults() {
+            state.appDefaults = Object.assign({}, getDefaultAppDefaults(), state.appDefaults || {}, {
+                calcMarginPct: document.getElementById('st-def-margin')?.value ?? '',
+                calcInstallCost: document.getElementById('st-def-install')?.value ?? '',
+                defaultWarrantyMonths: document.getElementById('st-def-war')?.value ?? '',
+                defaultInvoiceNotes: (document.getElementById('st-def-invnote')?.value || '').trim()
+            });
+            commitState('تم حفظ قيمك الافتراضية على السحابة ✓');
+        }
         function downloadBackup() {
             const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
             const a = document.createElement('a');
@@ -3315,7 +3730,14 @@ service cloud.firestore {
                 try {
                     const parsed = JSON.parse(String(r.result));
                     if (!parsed || !parsed.brands) throw new Error('ملف غير صالح');
-                    state = Object.assign(createDefaultState(), parsed);
+                    const def = createDefaultState();
+                    state = Object.assign(def, parsed, {
+                        business: Object.assign({}, def.business, parsed.business || {}),
+                        copperPricing: Object.assign({}, def.copperPricing, parsed.copperPricing || {}, {
+                            prices: Object.assign({}, def.copperPricing.prices, (parsed.copperPricing && parsed.copperPricing.prices) || {})
+                        }),
+                        appDefaults: Object.assign({}, def.appDefaults, parsed.appDefaults || {})
+                    });
                     commitState('تم استرجاع النسخة الاحتياطية بنجاح ✓');
                 } catch (e) {
                     showToast('ملف النسخة الاحتياطية غير صالح', 'error');
